@@ -69,7 +69,8 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
       },
       retryStrategy: null,
       refinementDecision: null,
-      escalationDecision: null
+      escalationDecision: null,
+      targetedRefinement: null
     },
     refinementDecision: null,
     escalationDecision: null,

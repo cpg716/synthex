@@ -2,6 +2,7 @@ import type {
   ContextPruneResult,
   ControlModelPatchEscalationDecision,
   ControlModelRefinementDecision,
+  TargetedRefinementInputBundle,
   WorkflowKind
 } from "./control-model.js";
 
@@ -24,6 +25,7 @@ export interface ControlModelDecisionTrace {
     | "context_pruning"
     | "retry_strategy"
     | "refinement_decision"
+    | "targeted_refinement"
     | "patch_escalation";
   summary: string;
   rationale: string[];
@@ -41,6 +43,7 @@ export interface ExecutionTrace {
   selectedContextSources: string[];
   toolDecisions: ToolGovernorDecisionTrace[];
   controlModelDecisions: ControlModelDecisionTrace[];
+  targetedRefinement: TargetedRefinementInputBundle | null;
 }
 
 export interface ContextTrace {
@@ -52,4 +55,5 @@ export interface ContextTrace {
   contextPruning: ContextPruneResult | null;
   refinementDecision: ControlModelRefinementDecision | null;
   escalationDecision: ControlModelPatchEscalationDecision | null;
+  targetedRefinement: TargetedRefinementInputBundle | null;
 }

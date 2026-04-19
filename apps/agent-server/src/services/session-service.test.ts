@@ -77,7 +77,8 @@ function controlModelSummary(selectedWorkflow: "bugfix" | "investigation" = "bug
     },
     retryStrategy: null,
     refinementDecision: null,
-    escalationDecision: null
+    escalationDecision: null,
+    targetedRefinement: null
   };
 }
 
@@ -91,7 +92,8 @@ function executionTrace(entryFile: string, traceId: string) {
     extraFileRead: null,
     selectedContextSources: [entryFile],
     toolDecisions: [],
-    controlModelDecisions: []
+    controlModelDecisions: [],
+    targetedRefinement: null
   };
 }
 
@@ -104,7 +106,8 @@ function contextTrace(entryFile: string) {
     additionalFileContext: "",
     contextPruning: null,
     refinementDecision: null,
-    escalationDecision: null
+    escalationDecision: null,
+    targetedRefinement: null
   };
 }
 
@@ -226,6 +229,41 @@ test("approved apply can run bounded browser verification", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("failed terminal verification produces targeted refinement evidence", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-terminal-targeted-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const t = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: patch(entryFile, "const t = 1;\n", "const t = 2;\n"),
+    executionTrace: executionTrace(entryFile, "trace-targeted-terminal"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  const pending = listPendingApprovals(session.id);
+  decideApproval(session.id, pending[0]!.id, "approve");
+  const resumed = await resumeSession(session.id, {
+    verificationCommand: `${process.execPath} -e "console.error('broken in entry.ts'); process.exit(1)"`
+  });
+  assert.equal(resumed.applied, true);
+  assert.equal(resumed.unifiedVerification.overallStatus, "fail");
+
+  const latest = getLatestSessionResultSnapshot(session.id);
+  assert.equal(latest?.latestResult?.controlModel.targetedRefinement?.reasonKind, "terminal_verification_failed");
+  assert.equal(latest?.latestResult?.controlModel.targetedRefinement?.selectedEvidence.some((item) => item.kind === "terminal_output"), true);
 });
 
 test("session store supports persistence write/read cycle", async () => {

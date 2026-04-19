@@ -78,7 +78,8 @@ const planResponse: AgentPlanResponse = {
     },
     retryStrategy: null,
     refinementDecision: null,
-    escalationDecision: null
+    escalationDecision: null,
+    targetedRefinement: null
   },
   refinementDecision: null,
   escalationDecision: null,
@@ -139,6 +140,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       unifiedVerification: planResponse.unifiedVerification,
       promptShape: planResponse.promptShape,
       controlModel: planResponse.controlModel,
+      targetedRefinement: null,
       refinementDecision: null,
       escalationDecision: null,
       refinementAttempted: false,

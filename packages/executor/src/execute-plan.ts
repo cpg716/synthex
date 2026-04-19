@@ -3,6 +3,7 @@ import type {
   ControlModelPatchEscalationDecision,
   ControlModelDecisionTrace,
   ControlModelRefinementDecision,
+  TargetedRefinementInputBundle,
   ContextPruneResult,
   ContextTrace,
   ExecutionTrace,
@@ -40,6 +41,7 @@ export interface ExecutePlanInput {
     autonomyHints: ControlModelAutonomyHints;
     refinementDecision?: ControlModelRefinementDecision | null;
     escalationDecision?: ControlModelPatchEscalationDecision | null;
+    targetedRefinement?: TargetedRefinementInputBundle | null;
     initialDecisions?: ControlModelDecisionTrace[];
   };
 }
@@ -119,6 +121,7 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   let contextPruning: ContextPruneResult | null = null;
   const refinementDecision = input.controlModel?.refinementDecision ?? null;
   const escalationDecision = input.controlModel?.escalationDecision ?? null;
+  const targetedRefinement = input.controlModel?.targetedRefinement ?? null;
   const controlModelDecisions: ControlModelDecisionTrace[] = [
     ...(input.controlModel?.initialDecisions ?? [])
   ];
@@ -218,7 +221,12 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     }
   }
 
-  const summaryCandidates: Array<{ text: string; source: "repo" | "language" | "grep" | "file"; priority?: number }> = [
+  const summaryCandidates: Array<{ text: string; source: "repo" | "language" | "grep" | "file" | "refinement"; priority?: number }> = [
+    ...(targetedRefinement?.selectedEvidence ?? []).map((item, index) => ({
+      text: item.summary,
+      source: "refinement" as const,
+      priority: Math.max(6, 10 - index)
+    })),
     ...repoIntelligenceContext.split("\n")
       .filter((line) => line.trim() && !line.includes("No repo-intelligence"))
       .map((line, index) => ({ text: line, source: "repo" as const, priority: Math.max(1, 6 - index) })),
@@ -237,6 +245,11 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
 
   const fileCandidates = [
     { path: input.entryFile, source: "entry" as const, score: 10 },
+    ...(targetedRefinement?.implicatedFiles ?? []).map((filePath, index) => ({
+      path: filePath,
+      source: "refinement" as const,
+      score: Math.max(5, 9 - index)
+    })),
     ...mergedCandidates.map((file, index) => ({ path: file.path, source: "repo" as const, score: Math.max(1, 5 - index) })),
     ...relevanceHints.map((hint, index) => ({ path: hint.filePath, source: "language" as const, score: hint.score + Math.max(0, 3 - index) })),
     ...(grepContext.includes("No matches.")
@@ -263,6 +276,17 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
       summary: refinementDecision.summary,
       rationale: [refinementDecision.rationale],
       nextStep: refinementDecision.nextStep
+    });
+  }
+  if (targetedRefinement) {
+    controlModelDecisions.push({
+      stage: "targeted_refinement",
+      selectedWorkflow: input.controlModel?.workflow,
+      summary: targetedRefinement.refinementInputSummary,
+      rationale: [
+        targetedRefinement.refinementContextSummary,
+        ...targetedRefinement.selectedVerificationSignals.slice(0, 2)
+      ]
     });
   }
   if (escalationDecision) {
@@ -325,7 +349,8 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     extraFileRead,
     selectedContextSources: contextSources,
     toolDecisions,
-    controlModelDecisions
+    controlModelDecisions,
+    targetedRefinement
   };
 
   const contextTrace: ContextTrace = {
@@ -336,7 +361,8 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     additionalFileContext,
     contextPruning,
     refinementDecision,
-    escalationDecision
+    escalationDecision,
+    targetedRefinement
   };
 
   return {

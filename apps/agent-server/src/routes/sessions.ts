@@ -58,17 +58,38 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     if (!session) {
       return reply.status(404).send({ error: "Session not found for repoPath" });
     }
+    const latestResult = session.latestResult
+      ? {
+          ...session.latestResult,
+          targetedRefinement: session.latestResult.controlModel?.targetedRefinement ?? null,
+          refinementDecision: session.latestResult.controlModel?.refinementDecision ?? null,
+          escalationDecision: session.latestResult.controlModel?.escalationDecision ?? null,
+          refinementInputSummary: session.latestResult.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
+          selectedEvidence: session.latestResult.controlModel?.targetedRefinement?.selectedEvidence ?? [],
+          implicatedFiles: session.latestResult.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+          selectedVerificationSignals: session.latestResult.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+          refinementContextSummary: session.latestResult.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
+          refinementAttempted: session.latestResult.controlModel?.refinementDecision?.attempted ?? false,
+          moreActionBlocked: session.latestResult.controlModel?.escalationDecision?.blocked ?? false
+        }
+      : null;
     return reply.send({
       sessionId: session.id,
       status: session.status,
       workflowProfile: session.latestResult?.workflowProfile ?? null,
       controlModel: session.latestResult?.controlModel ?? null,
+      targetedRefinement: session.latestResult?.controlModel?.targetedRefinement ?? null,
       refinementDecision: session.latestResult?.controlModel?.refinementDecision ?? null,
       escalationDecision: session.latestResult?.controlModel?.escalationDecision ?? null,
+      refinementInputSummary: session.latestResult?.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
+      selectedEvidence: session.latestResult?.controlModel?.targetedRefinement?.selectedEvidence ?? [],
+      implicatedFiles: session.latestResult?.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+      selectedVerificationSignals: session.latestResult?.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+      refinementContextSummary: session.latestResult?.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
       refinementAttempted: session.latestResult?.controlModel?.refinementDecision?.attempted ?? false,
       moreActionBlocked: session.latestResult?.controlModel?.escalationDecision?.blocked ?? false,
       unifiedVerification: session.latestResult?.unifiedVerification ?? null,
-      latestResult: session.latestResult,
+      latestResult,
       pendingApprovals: listPendingApprovals(session.id),
       recentHistory: session.latestResult?.recentHistory ?? {
         timeline: [],
@@ -164,6 +185,21 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         verificationCommand: body.verificationCommand,
         browserVerification: body.browserVerification
       });
+      const latestResult = resumed.session.latestResult
+        ? {
+            ...resumed.session.latestResult,
+            targetedRefinement: resumed.session.latestResult.controlModel?.targetedRefinement ?? null,
+            refinementDecision: resumed.session.latestResult.controlModel?.refinementDecision ?? null,
+            escalationDecision: resumed.session.latestResult.controlModel?.escalationDecision ?? null,
+            refinementInputSummary: resumed.session.latestResult.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
+            selectedEvidence: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedEvidence ?? [],
+            implicatedFiles: resumed.session.latestResult.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+            selectedVerificationSignals: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+            refinementContextSummary: resumed.session.latestResult.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
+            refinementAttempted: resumed.session.latestResult.controlModel?.refinementDecision?.attempted ?? false,
+            moreActionBlocked: resumed.session.latestResult.controlModel?.escalationDecision?.blocked ?? false
+          }
+        : null;
       return reply.send({
         sessionId: resumed.session.id,
         status: resumed.session.status,
@@ -174,12 +210,18 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         unifiedVerification: resumed.unifiedVerification,
         workflowProfile: resumed.session.latestResult?.workflowProfile ?? null,
         controlModel: resumed.session.latestResult?.controlModel ?? null,
+        targetedRefinement: resumed.session.latestResult?.controlModel?.targetedRefinement ?? null,
         refinementDecision: resumed.session.latestResult?.controlModel?.refinementDecision ?? null,
         escalationDecision: resumed.session.latestResult?.controlModel?.escalationDecision ?? null,
+        refinementInputSummary: resumed.session.latestResult?.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
+        selectedEvidence: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedEvidence ?? [],
+        implicatedFiles: resumed.session.latestResult?.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+        selectedVerificationSignals: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+        refinementContextSummary: resumed.session.latestResult?.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
         refinementAttempted: resumed.session.latestResult?.controlModel?.refinementDecision?.attempted ?? false,
         moreActionBlocked: resumed.session.latestResult?.controlModel?.escalationDecision?.blocked ?? false,
         pendingApprovals: listPendingApprovals(resumed.session.id),
-        latestResult: resumed.session.latestResult,
+        latestResult,
         recentHistory: resumed.session.latestResult?.recentHistory ?? {
           timeline: [],
           attempts: []

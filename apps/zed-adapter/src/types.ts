@@ -129,6 +129,24 @@ export interface ControlModelPatchEscalationDecisionShape {
   blocked: boolean;
 }
 
+export interface TargetedRefinementEvidenceShape {
+  kind: "terminal_command" | "terminal_output" | "browser_verification" | "verification_signal" | "implicated_file" | "context_pruning" | "patch_preview" | "history_signal" | "tool_governor" | "repo_hint" | "language_hint";
+  source: "verification" | "trace" | "history" | "tool_governor" | "repo" | "language" | "patch";
+  summary: string;
+  traceIds: string[];
+  filePaths: string[];
+}
+
+export interface TargetedRefinementInputBundleShape {
+  reasonKind: "weak_patch_preview" | "parsing_instability" | "terminal_verification_failed" | "browser_verification_failed" | "approval_denial" | "preview_only_stop" | "partial_verification" | "none";
+  refinementInputSummary: string;
+  selectedEvidence: TargetedRefinementEvidenceShape[];
+  implicatedFiles: string[];
+  selectedVerificationSignals: string[];
+  refinementContextSummary: string;
+  traceIds: string[];
+}
+
 export interface ControlModelDecisionSummaryShape {
   selectedWorkflow: WorkflowKind;
   classification: ControlModelTaskClassificationShape;
@@ -138,6 +156,7 @@ export interface ControlModelDecisionSummaryShape {
   retryStrategy: ControlModelRetryStrategyShape | null;
   refinementDecision: ControlModelRefinementDecisionShape | null;
   escalationDecision: ControlModelPatchEscalationDecisionShape | null;
+  targetedRefinement: TargetedRefinementInputBundleShape | null;
 }
 
 export interface VerificationPolicyShape {
@@ -218,12 +237,13 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "patch_escalation";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "patch_escalation";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
     nextStep?: string;
   }>;
+  targetedRefinement: TargetedRefinementInputBundleShape | null;
 }
 
 export interface ContextTraceShape {
@@ -235,6 +255,7 @@ export interface ContextTraceShape {
   contextPruning: ContextPruningShape | null;
   refinementDecision: ControlModelRefinementDecisionShape | null;
   escalationDecision: ControlModelPatchEscalationDecisionShape | null;
+  targetedRefinement: TargetedRefinementInputBundleShape | null;
 }
 
 export interface TerminalVerificationShape {
@@ -294,6 +315,7 @@ export interface SessionTimelineEventShape {
     | "task_planned"
     | "patch_preview_generated"
     | "refinement_decided"
+    | "refinement_input_selected"
     | "refinement_attempted"
     | "patch_escalation_decided"
     | "approval_requested"
@@ -327,6 +349,7 @@ export interface SessionAttemptShape {
   traceIds: string[];
   refinementAttempted?: boolean;
   refinementSummary?: string;
+  refinementInputSummary?: string;
   escalationSummary?: string;
   blockedReason?: string;
 }
@@ -344,9 +367,15 @@ export interface AgentPlanResponse {
   unifiedVerification: UnifiedVerificationShape;
   classification?: ControlModelTaskClassificationShape;
   promptShape?: ControlModelPromptShape;
+  targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
   escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementInputSummary?: string | null;
+  selectedEvidence?: TargetedRefinementEvidenceShape[];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   plan: TaskPlanShape;
@@ -372,9 +401,15 @@ export interface AgentResumeResponse {
   applied: boolean;
   message: string;
   workflowProfile: WorkflowProfileShape | null;
+  targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
   escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementInputSummary?: string | null;
+  selectedEvidence?: TargetedRefinementEvidenceShape[];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;
@@ -389,9 +424,15 @@ export interface AgentLatestSessionResponse {
   sessionId: string;
   status: string;
   workflowProfile?: WorkflowProfileShape | null;
+  targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
   escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementInputSummary?: string | null;
+  selectedEvidence?: TargetedRefinementEvidenceShape[];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification?: UnifiedVerificationShape | null;
@@ -415,9 +456,15 @@ export interface ZedSessionStartResult {
   workflowProfile: WorkflowProfileShape;
   verificationPolicy: VerificationPolicyShape;
   unifiedVerification: UnifiedVerificationShape;
+  targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
   escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementInputSummary?: string | null;
+  selectedEvidence?: TargetedRefinementEvidenceShape[];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   plan: TaskPlanShape;
@@ -437,9 +484,15 @@ export interface ZedResumeResult {
   applied: boolean;
   message: string;
   workflowProfile: WorkflowProfileShape | null;
+  targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
   escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementInputSummary?: string | null;
+  selectedEvidence?: TargetedRefinementEvidenceShape[];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;

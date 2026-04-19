@@ -108,6 +108,37 @@ export interface ControlModelPatchEscalationDecision {
   blocked: boolean;
 }
 
+export type TargetedRefinementEvidenceKind =
+  | "terminal_command"
+  | "terminal_output"
+  | "browser_verification"
+  | "verification_signal"
+  | "implicated_file"
+  | "context_pruning"
+  | "patch_preview"
+  | "history_signal"
+  | "tool_governor"
+  | "repo_hint"
+  | "language_hint";
+
+export interface TargetedRefinementEvidence {
+  kind: TargetedRefinementEvidenceKind;
+  source: "verification" | "trace" | "history" | "tool_governor" | "repo" | "language" | "patch";
+  summary: string;
+  traceIds: string[];
+  filePaths: string[];
+}
+
+export interface TargetedRefinementInputBundle {
+  reasonKind: RefinementReasonKind;
+  refinementInputSummary: string;
+  selectedEvidence: TargetedRefinementEvidence[];
+  implicatedFiles: string[];
+  selectedVerificationSignals: string[];
+  refinementContextSummary: string;
+  traceIds: string[];
+}
+
 export interface ControlModelDecisionSummary {
   selectedWorkflow: WorkflowKind;
   classification: ControlModelTaskClassification;
@@ -117,4 +148,5 @@ export interface ControlModelDecisionSummary {
   retryStrategy: ControlModelRetryStrategy | null;
   refinementDecision: ControlModelRefinementDecision | null;
   escalationDecision: ControlModelPatchEscalationDecision | null;
+  targetedRefinement: TargetedRefinementInputBundle | null;
 }

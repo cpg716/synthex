@@ -2,13 +2,13 @@ import type { ContextPruneResult, WorkflowKind } from "@synthex/shared";
 
 export interface ContextFileCandidate {
   path: string;
-  source: "entry" | "repo" | "language" | "grep";
+  source: "entry" | "repo" | "language" | "grep" | "refinement";
   score?: number;
 }
 
 export interface ContextSummaryCandidate {
   text: string;
-  source: "repo" | "language" | "grep" | "file";
+  source: "repo" | "language" | "grep" | "file" | "refinement";
   priority?: number;
 }
 
@@ -27,6 +27,9 @@ function sourcePriority(source: ContextFileCandidate["source"], input: PruneCont
   }
   if (source === "repo") {
     return input.preferRepoIntelligence ? 80 : 55;
+  }
+  if (source === "refinement") {
+    return 85;
   }
   if (source === "grep") {
     return input.preferGrep ? 75 : 50;

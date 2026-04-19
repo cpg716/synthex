@@ -107,12 +107,18 @@ importers:
 
   packages/executor:
     dependencies:
+      '@synthex/control-model':
+        specifier: workspace:*
+        version: link:../control-model
       '@synthex/language-intelligence':
         specifier: workspace:*
         version: link:../language-intelligence
       '@synthex/repo-index':
         specifier: workspace:*
         version: link:../repo-index
+      '@synthex/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@synthex/tool-governor':
         specifier: workspace:*
         version: link:../tool-governor

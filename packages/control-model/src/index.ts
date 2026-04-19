@@ -4,6 +4,7 @@ export * from "./context-pruner.js";
 export * from "./retry-strategy.js";
 export * from "./autonomy-hints.js";
 export * from "./refinement-model.js";
+export * from "./targeted-refinement.js";
 export * from "./patch-escalation.js";
 export * from "./safety-check.js";
 export * from "./output-normalizer.js";

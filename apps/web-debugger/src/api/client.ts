@@ -68,6 +68,21 @@ export interface PlanResponse {
     likelyTargets: string[];
     suggestedTools: string[];
   };
+  targetedRefinement?: {
+    reasonKind: "weak_patch_preview" | "parsing_instability" | "terminal_verification_failed" | "browser_verification_failed" | "approval_denial" | "preview_only_stop" | "partial_verification" | "none";
+    refinementInputSummary: string;
+    selectedEvidence: Array<{
+      kind: "terminal_command" | "terminal_output" | "browser_verification" | "verification_signal" | "implicated_file" | "context_pruning" | "patch_preview" | "history_signal" | "tool_governor" | "repo_hint" | "language_hint";
+      source: "verification" | "trace" | "history" | "tool_governor" | "repo" | "language" | "patch";
+      summary: string;
+      traceIds: string[];
+      filePaths: string[];
+    }>;
+    implicatedFiles: string[];
+    selectedVerificationSignals: string[];
+    refinementContextSummary: string;
+    traceIds: string[];
+  } | null;
   controlModel?: {
     selectedWorkflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
     classification: NonNullable<PlanResponse["classification"]>;
@@ -124,9 +139,15 @@ export interface PlanResponse {
       allowsApplyAfterApproval: boolean;
       blocked: boolean;
     } | null;
+    targetedRefinement: NonNullable<PlanResponse["targetedRefinement"]>;
   };
   refinementDecision?: NonNullable<PlanResponse["controlModel"]>["refinementDecision"];
   escalationDecision?: NonNullable<PlanResponse["controlModel"]>["escalationDecision"];
+  refinementInputSummary?: string | null;
+  selectedEvidence?: NonNullable<PlanResponse["targetedRefinement"]>["selectedEvidence"];
+  implicatedFiles?: string[];
+  selectedVerificationSignals?: string[];
+  refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   plan: {
@@ -203,12 +224,13 @@ export interface PlanResponse {
       reason: string;
     }>;
     controlModelDecisions: Array<{
-      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "patch_escalation";
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "patch_escalation";
       summary: string;
       rationale: string[];
       selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
       nextStep?: string;
     }>;
+    targetedRefinement: NonNullable<PlanResponse["targetedRefinement"]>;
   } | null;
   contextTrace?: {
     contextSources: string[];
@@ -219,6 +241,7 @@ export interface PlanResponse {
     contextPruning: NonNullable<PlanResponse["controlModel"]>["contextPruning"];
     refinementDecision: NonNullable<PlanResponse["controlModel"]>["refinementDecision"];
     escalationDecision: NonNullable<PlanResponse["controlModel"]>["escalationDecision"];
+    targetedRefinement: NonNullable<PlanResponse["targetedRefinement"]>;
   } | null;
   toolGovernorAudit?: Array<{
     traceId: string;
@@ -253,6 +276,7 @@ export interface SessionTimelineEvent {
     | "task_planned"
     | "patch_preview_generated"
     | "refinement_decided"
+    | "refinement_input_selected"
     | "refinement_attempted"
     | "patch_escalation_decided"
     | "approval_requested"
@@ -286,6 +310,7 @@ export interface SessionAttempt {
   traceIds: string[];
   refinementAttempted?: boolean;
   refinementSummary?: string;
+  refinementInputSummary?: string;
   escalationSummary?: string;
   blockedReason?: string;
 }

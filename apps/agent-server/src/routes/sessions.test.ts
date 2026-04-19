@@ -240,6 +240,8 @@ test("session denial prevents apply on resume", async () => {
     assert.equal(resumeBody.applied, false);
     assert.equal(resumeBody.refinementDecision?.reasonKind, "approval_denial");
     assert.equal(resumeBody.controlModel?.escalationDecision?.allowsApplyAfterApproval, false);
+    assert.equal(typeof resumeBody.refinementInputSummary, "string");
+    assert.equal(Array.isArray(resumeBody.selectedEvidence), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -311,6 +313,8 @@ test("session resume surfaces partial verification de-escalation", async () => {
     assert.equal(resumeBody.unifiedVerification?.overallStatus, "partial");
     assert.equal(resumeBody.controlModel?.refinementDecision?.reasonKind, "partial_verification");
     assert.equal(resumeBody.controlModel?.escalationDecision?.decision, "require_stronger_evidence");
+    assert.equal(typeof resumeBody.refinementInputSummary, "string");
+    assert.equal(Array.isArray(resumeBody.selectedVerificationSignals), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -402,6 +406,7 @@ test("session resume response includes browser verification result", async () =>
     assert.equal(resumeBody.browserVerificationResult?.success, true);
     assert.equal(resumeBody.browserVerificationResult?.title, "Local App");
     assert.ok(resumeBody.unifiedVerification);
+    assert.equal(Array.isArray(resumeBody.selectedEvidence), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -486,6 +491,7 @@ test("session persistence recovers pending approvals and latest result after res
     const latestBody = latest.json() as any;
     assert.equal(latestBody.latestResult?.plan?.summary, "s");
     assert.ok(latestBody.latestResult?.unifiedVerification);
+    assert.ok(Array.isArray(latestBody.latestResult?.recentHistory?.timeline ?? []));
 
     await app2.inject({
       method: "POST",

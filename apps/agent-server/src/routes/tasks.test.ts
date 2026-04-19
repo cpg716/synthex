@@ -80,6 +80,7 @@ test("tasks plan response includes execution/context traces and governor audit",
     assert.equal(Array.isArray((body.executionTrace as any).controlModelDecisions), true);
     assert.ok((body.contextTrace as any).contextPruning);
     assert.equal((body.unifiedVerification as { overallStatus?: string }).overallStatus === "not_run", true);
+    assert.equal(body.refinementInputSummary, null);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -251,6 +252,11 @@ test("tasks plan performs one bounded refinement pass for weak previews", async 
     assert.equal(body.moreActionBlocked, false);
     assert.equal(Array.isArray(body.executionTrace?.controlModelDecisions), true);
     assert.equal(body.executionTrace?.controlModelDecisions?.some((decision: any) => decision.stage === "refinement_decision"), true);
+    assert.equal(body.executionTrace?.controlModelDecisions?.some((decision: any) => decision.stage === "targeted_refinement"), true);
+    assert.equal(typeof body.refinementInputSummary, "string");
+    assert.equal(Array.isArray(body.selectedEvidence), true);
+    assert.equal(body.selectedEvidence.length > 0, true);
+    assert.equal(Array.isArray(body.implicatedFiles), true);
     assert.equal(callCount, 3);
   } finally {
     globalThis.fetch = originalFetch;

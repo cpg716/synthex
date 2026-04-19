@@ -176,6 +176,7 @@ export default function App() {
                       <p><strong>Reason:</strong> {attempt.reason}</p>
                       <p><strong>Outcome:</strong> {attempt.outcome}</p>
                       <p><strong>Refinement:</strong> {attempt.refinementSummary ?? "none"}</p>
+                      <p><strong>Refinement Input:</strong> {attempt.refinementInputSummary ?? "none"}</p>
                       <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
                       {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
                       <p><strong>Started:</strong> {attempt.startedAt}</p>
@@ -226,9 +227,28 @@ export default function App() {
             <p><strong>Context Pruning:</strong> {result.controlModel?.contextPruning?.summary ?? "No context pruning summary."}</p>
             <p><strong>Retry Summary:</strong> {result.controlModel?.retryStrategy?.summary ?? "No retry strategy."}</p>
             <p><strong>Refinement Decision:</strong> {result.controlModel?.refinementDecision?.summary ?? "No refinement decision."}</p>
+            <p><strong>Refinement Input:</strong> {result.controlModel?.targetedRefinement?.refinementInputSummary ?? "No targeted refinement input."}</p>
+            <p><strong>Refinement Context:</strong> {result.controlModel?.targetedRefinement?.refinementContextSummary ?? "No targeted refinement context."}</p>
             <p><strong>Escalation Decision:</strong> {result.controlModel?.escalationDecision?.summary ?? "No escalation decision."}</p>
             <p><strong>Refinement Attempted:</strong> {result.refinementAttempted ? "yes" : "no"}</p>
             <p><strong>More Action Blocked:</strong> {result.moreActionBlocked ? "yes" : "no"}</p>
+            <p><strong>Selected Verification Signals:</strong> {result.selectedVerificationSignals?.join(" | ") || "none"}</p>
+            <p><strong>Implicated Files:</strong> {result.implicatedFiles?.join(", ") || "none"}</p>
+            {result.selectedEvidence?.length > 0 && (
+              <div>
+                <strong>Selected Evidence</strong>
+                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                  {result.selectedEvidence.map((item: any, index: number) => (
+                    <div key={`${item.kind}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.kind}</strong> · {item.source}</p>
+                      <p>{item.summary}</p>
+                      <p><strong>Files:</strong> {item.filePaths?.join(", ") || "none"}</p>
+                      <p><strong>Trace refs:</strong> {item.traceIds?.join(", ") || "none"}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <pre>{JSON.stringify(result.controlModel, null, 2)}</pre>
           </section>
 

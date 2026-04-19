@@ -24,6 +24,7 @@ import {
   createOrContinueSession,
   recordPlanResult
 } from "../services/session-service.js";
+import { buildVerificationAwareRefinementInput } from "../services/refinement-inputs.js";
 import { resolveVerificationPolicy, resolveWorkflowProfile } from "../services/workflow-policy.js";
 import { buildUnifiedVerificationResult } from "../services/verification-policy.js";
 
@@ -105,7 +106,11 @@ function applyRefinementToAutonomyHints(
   };
 }
 
-function buildRefinementTask(task: string, refinementDecision: ControlModelRefinementDecision | null): string {
+function buildRefinementTask(
+  task: string,
+  refinementDecision: ControlModelRefinementDecision | null,
+  targetedRefinement: ControlModelDecisionSummary["targetedRefinement"] | null
+): string {
   if (!refinementDecision?.shouldAttemptRefinement) {
     return task;
   }
@@ -121,7 +126,17 @@ function buildRefinementTask(task: string, refinementDecision: ControlModelRefin
       : refinementDecision.toolPreference === "prefer_grep"
         ? "- Prefer grep evidence over repo-intelligence summaries when context conflicts."
         : "- Keep the existing tool preference balance.",
-    `- Next step: ${refinementDecision.nextStep}`
+    `- Next step: ${refinementDecision.nextStep}`,
+    ...(targetedRefinement
+      ? [
+          "- Targeted evidence:",
+          `  ${targetedRefinement.refinementInputSummary}`,
+          ...targetedRefinement.selectedEvidence.map((item) => `  - ${item.kind}: ${item.summary}`),
+          targetedRefinement.implicatedFiles.length > 0
+            ? `  - Implicated files: ${targetedRefinement.implicatedFiles.join(", ")}`
+            : "  - No implicated files selected."
+        ]
+      : [])
   ].join("\n");
 }
 
@@ -220,6 +235,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             refinedTask: string;
             autonomy: ControlModelAutonomyHints;
             refinementDecision: ControlModelRefinementDecision | null;
+            targetedRefinement: ControlModelDecisionSummary["targetedRefinement"] | null;
           }) => {
             const execution = await executePlan({
               traceId: input.passIndex === 0 ? traceId : `${traceId}-refine-${input.passIndex}`,
@@ -235,6 +251,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
                 workflow: workflowProfile.name,
                 autonomyHints: input.autonomy,
                 refinementDecision: input.refinementDecision,
+                targetedRefinement: input.targetedRefinement,
                 initialDecisions
               }
             });
@@ -261,6 +278,13 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
               grepContext: execution.grepContext,
               additionalFileContext: execution.additionalFileContext,
               contextSources: execution.contextSources,
+              targetedRefinementContext: input.targetedRefinement
+                ? [
+                    input.targetedRefinement.refinementInputSummary,
+                    ...input.targetedRefinement.selectedEvidence.map((item) => `${item.kind}: ${item.summary}`),
+                    `Refinement focus: ${input.targetedRefinement.refinementContextSummary}`
+                  ].join("\n")
+                : undefined,
               client
             });
 
@@ -269,12 +293,14 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
 
           let refinedAutonomyHints = autonomyHints;
           let refinementDecision: ControlModelRefinementDecision | null = null;
+          let targetedRefinement: ControlModelDecisionSummary["targetedRefinement"] | null = null;
           let refinementAttempted = false;
           let executionResult = await runExecutionPass({
             passIndex: 0,
             refinedTask: promptShape.rewrittenTask,
             autonomy: refinedAutonomyHints,
-            refinementDecision: null
+            refinementDecision: null,
+            targetedRefinement: null
           });
 
           let escalationDecision = decidePatchEscalation({
@@ -299,12 +325,23 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
                 ...refinementDecision,
                 attempted: true
               };
+              targetedRefinement = buildVerificationAwareRefinementInput({
+                workflow: workflowProfile.name,
+                reasonKind: refinementDecision.reasonKind,
+                executionTrace: executionResult.execution.executionTrace,
+                contextTrace: executionResult.execution.contextTrace,
+                timeline: session.timeline,
+                attempts: session.attempts,
+                toolGovernorAudit: session.governor.getAuditRecords(),
+                patchPreview: executionResult.patchPreview
+              });
               refinedAutonomyHints = applyRefinementToAutonomyHints(autonomyHints, refinementDecision);
               executionResult = await runExecutionPass({
                 passIndex: 1,
-                refinedTask: buildRefinementTask(promptShape.rewrittenTask, refinementDecision),
+                refinedTask: buildRefinementTask(promptShape.rewrittenTask, refinementDecision, targetedRefinement),
                 autonomy: refinedAutonomyHints,
-                refinementDecision
+                refinementDecision,
+                targetedRefinement
               });
             }
           }
@@ -333,7 +370,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             autonomyHints: refinedAutonomyHints,
             retryStrategy,
             refinementDecision,
-            escalationDecision
+            escalationDecision,
+            targetedRefinement
           };
 
           const persisted = recordPlanResult(session.id, {
@@ -349,7 +387,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             contextTrace: {
               ...executionResult.execution.contextTrace,
               refinementDecision,
-              escalationDecision
+              escalationDecision,
+              targetedRefinement
             },
             toolGovernorAudit: session.governor.getAuditRecords()
           });
@@ -367,7 +406,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             contextTrace: {
               ...executionResult.execution.contextTrace,
               refinementDecision,
-              escalationDecision
+              escalationDecision,
+              targetedRefinement
             },
             toolGovernorAudit: session.governor.getAuditRecords(),
             pendingApproval: persisted.createdApproval,
@@ -376,7 +416,13 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel: persisted.session.latestResult?.controlModel ?? controlModel,
+            targetedRefinement: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement ?? null,
             refinementAttempted,
+            refinementInputSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.refinementInputSummary ?? null,
+            selectedEvidence: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedEvidence ?? [],
+            implicatedFiles: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.implicatedFiles ?? [],
+            selectedVerificationSignals: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedVerificationSignals ?? [],
+            refinementContextSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.refinementContextSummary ?? null,
             recentHistory: persisted.session.latestResult?.recentHistory ?? {
               timeline: [],
               attempts: []
@@ -403,7 +449,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
               workflow: workflowProfile.name,
               applyMode: workflowProfile.applyMode,
               patchConfidence: null
-            })
+            }),
+            targetedRefinement: null
           };
           return {
             patchPreview: null,
@@ -423,7 +470,13 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel,
+            targetedRefinement: null,
             refinementAttempted: false,
+            refinementInputSummary: null,
+            selectedEvidence: [],
+            implicatedFiles: [],
+            selectedVerificationSignals: [],
+            refinementContextSummary: null,
             recentHistory: {
               timeline: [],
               attempts: []
@@ -438,9 +491,15 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       workflowProfile: patchPreview.workflowProfile,
       verificationPolicy: patchPreview.verificationPolicy,
       promptShape,
+      targetedRefinement: patchPreview.targetedRefinement ?? null,
       controlModel: patchPreview.controlModel,
       refinementDecision: patchPreview.controlModel?.refinementDecision ?? null,
       escalationDecision: patchPreview.controlModel?.escalationDecision ?? null,
+      refinementInputSummary: patchPreview.refinementInputSummary ?? null,
+      selectedEvidence: patchPreview.selectedEvidence ?? [],
+      implicatedFiles: patchPreview.implicatedFiles ?? [],
+      selectedVerificationSignals: patchPreview.selectedVerificationSignals ?? [],
+      refinementContextSummary: patchPreview.refinementContextSummary ?? null,
       refinementAttempted: patchPreview.refinementAttempted ?? false,
       moreActionBlocked: patchPreview.controlModel?.escalationDecision?.blocked ?? false,
       plan,

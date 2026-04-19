@@ -12,6 +12,7 @@ export interface GeneratePatchPreviewInput {
   grepContext?: string;
   additionalFileContext?: string;
   contextSources?: string[];
+  targetedRefinementContext?: string;
   client: LMStudioClient;
 }
 
@@ -148,6 +149,7 @@ export async function generatePatchPreview(input: GeneratePatchPreviewInput): Pr
   const grepContext = input.grepContext ?? "No grep_search results.";
   const additionalFileContext = input.additionalFileContext ?? "No additional file context.";
   const contextSources = input.contextSources?.length ? input.contextSources.join(", ") : input.entryFile;
+  const targetedRefinementContext = input.targetedRefinementContext ?? "No targeted refinement evidence.";
 
   const prompt = `
 You are generating a patch preview for a coding agent.
@@ -204,6 +206,9 @@ ${grepContext}
 
 Optional additional file context:
 ${additionalFileContext}
+
+Targeted refinement evidence:
+${targetedRefinementContext}
 `.trim();
 
   let raw = "";

@@ -123,3 +123,72 @@ test("executePlan records refinement guidance in traces", async () => {
   assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "refinement_decision"), true);
   assert.equal(result.contextTrace.refinementDecision?.strategy, "retry_with_tighter_context");
 });
+
+test("executePlan carries targeted refinement evidence into traces", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "exec-loop-targeted-"));
+  const entryPath = path.join(tempDir, "entry.ts");
+  const helperPath = path.join(tempDir, "auth.ts");
+  await fs.writeFile(entryPath, "export const login = () => false;\n", "utf8");
+  await fs.writeFile(helperPath, "export const validate = () => true;\n", "utf8");
+
+  const result = await executePlan({
+    traceId: "trace-targeted",
+    sessionId: "session-targeted",
+    task: "Fix failing auth test",
+    repoPath: tempDir,
+    entryFile: entryPath,
+    entryFileContents: "export const login = () => false;\n",
+    plan: basePlan,
+    governor: new ToolGovernor(),
+    controlModel: {
+      workflow: "bugfix",
+      autonomyHints: {
+        previewPreference: "approval_gated",
+        preferRepoIntelligence: true,
+        preferGrep: false,
+        preferVerificationMode: "terminal_first",
+        retryBias: "tighten_context",
+        stopAfterPreview: false,
+        rationale: ["test"],
+        summary: "summary"
+      },
+      refinementDecision: {
+        reasonKind: "terminal_verification_failed",
+        strategy: "retry_with_tighter_context",
+        shouldRetry: true,
+        shouldAttemptRefinement: true,
+        attempted: true,
+        maxRefinementPasses: 1,
+        contextMode: "tighter",
+        toolPreference: "prefer_repo_intel",
+        autonomyChange: "verification_escalation",
+        moreActionRecommended: true,
+        blocked: false,
+        rationale: "focus on failing auth path",
+        nextStep: "retry once",
+        summary: "refine around auth failure"
+      },
+      targetedRefinement: {
+        reasonKind: "terminal_verification_failed",
+        refinementInputSummary: "Selected targeted auth failure evidence.",
+        selectedEvidence: [
+          {
+            kind: "terminal_output",
+            source: "verification",
+            summary: "Assertion failed in auth.ts:14",
+            traceIds: ["verify-auth"],
+            filePaths: [helperPath]
+          }
+        ],
+        implicatedFiles: [helperPath],
+        selectedVerificationSignals: ["pnpm test failed in auth suite"],
+        refinementContextSummary: "Keep auth.ts in scope and center the retry on the auth assertion failure.",
+        traceIds: ["verify-auth"]
+      }
+    }
+  });
+
+  assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "targeted_refinement"), true);
+  assert.equal(result.executionTrace.targetedRefinement?.implicatedFiles.includes(helperPath), true);
+  assert.equal(result.contextTrace.targetedRefinement?.selectedEvidence[0]?.summary.includes("auth.ts"), true);
+});
