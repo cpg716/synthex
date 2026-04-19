@@ -505,6 +505,41 @@ export interface SessionAttempt {
   blockedReason?: string;
 }
 
+const API_BASE = (import.meta.env.VITE_AGENT_SERVER_URL ?? "http://localhost:8787").replace(/\/+$/, "");
+
+export function getAgentServerBaseUrl(): string {
+  return API_BASE;
+}
+
+async function requestJson<T>(path: string, init: RequestInit, actionLabel: string): Promise<T> {
+  const url = `${API_BASE}${path}`;
+  let response: Response;
+
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers ?? {})
+      }
+    });
+  } catch (error) {
+    throw new Error(
+      `${actionLabel} failed because the debugger could not reach agent-server at ${API_BASE}. ` +
+      `Start agent-server or set VITE_AGENT_SERVER_URL. ` +
+      `Original error: ${error instanceof Error ? error.message : "unknown network error"}`
+    );
+  }
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    const detail = text.trim().length > 0 ? ` ${text.trim()}` : "";
+    throw new Error(`${actionLabel} failed (${response.status} ${response.statusText}) at ${url}.${detail}`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
 export async function requestPlan(input: {
   sessionId?: string;
   repoPath: string;
@@ -518,19 +553,10 @@ export async function requestPlan(input: {
     maxContentChars?: number;
   };
 }): Promise<PlanResponse> {
-  const response = await fetch("http://localhost:8787/tasks/plan", {
+  return requestJson<PlanResponse>("/tasks/plan", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
     body: JSON.stringify(input)
-  });
-
-  if (!response.ok) {
-    throw new Error("Failed to request plan");
-  }
-
-  return response.json() as Promise<PlanResponse>;
+  }, "Request plan");
 }
 
 export interface SessionApprovalsResponse {
@@ -552,11 +578,9 @@ export interface SessionApprovalsResponse {
 }
 
 export async function listPendingApprovals(sessionId: string): Promise<SessionApprovalsResponse> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/approvals`);
-  if (!response.ok) {
-    throw new Error("Failed to list pending approvals");
-  }
-  return response.json() as Promise<SessionApprovalsResponse>;
+  return requestJson<SessionApprovalsResponse>(`/sessions/${sessionId}/approvals`, {
+    method: "GET"
+  }, "Load pending approvals");
 }
 
 export async function decideApproval(
@@ -564,17 +588,10 @@ export async function decideApproval(
   approvalId: string,
   decision: "approve" | "deny" | "cancel"
 ): Promise<{ status: string }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/approvals/${approvalId}`, {
+  return requestJson<{ status: string }>(`/sessions/${sessionId}/approvals/${approvalId}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
     body: JSON.stringify({ decision })
-  });
-  if (!response.ok) {
-    throw new Error("Failed to decide approval");
-  }
-  return response.json() as Promise<{ status: string }>;
+  }, "Submit approval decision");
 }
 
 export async function getSessionResult(sessionId: string): Promise<{
@@ -587,11 +604,7 @@ export async function getSessionResult(sessionId: string): Promise<{
     attempts: SessionAttempt[];
   };
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/result`);
-  if (!response.ok) {
-    throw new Error("Failed to load session result");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     latestResult: PlanResponse | null;
@@ -600,7 +613,9 @@ export async function getSessionResult(sessionId: string): Promise<{
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];
     };
-  }>;
+  }>(`/sessions/${sessionId}/result`, {
+    method: "GET"
+  }, "Load session result");
 }
 
 export async function resumeSession(
@@ -629,17 +644,7 @@ export async function resumeSession(
     attempts: SessionAttempt[];
   };
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/resume`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(input ?? {})
-  });
-  if (!response.ok) {
-    throw new Error("Failed to resume session");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     applied: boolean;
@@ -654,7 +659,10 @@ export async function resumeSession(
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];
     };
-  }>;
+  }>(`/sessions/${sessionId}/resume`, {
+    method: "POST",
+    body: JSON.stringify(input ?? {})
+  }, "Resume session");
 }
 
 export async function rePreviewUnresolved(sessionId: string): Promise<{
@@ -673,17 +681,7 @@ export async function rePreviewUnresolved(sessionId: string): Promise<{
     attempts: SessionAttempt[];
   };
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/repreview`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({})
-  });
-  if (!response.ok) {
-    throw new Error("Failed to generate focused re-preview");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     message: string;
@@ -698,7 +696,10 @@ export async function rePreviewUnresolved(sessionId: string): Promise<{
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];
     };
-  }>;
+  }>(`/sessions/${sessionId}/repreview`, {
+    method: "POST",
+    body: JSON.stringify({})
+  }, "Generate focused re-preview");
 }
 
 export async function requestRemediationReapproval(sessionId: string, filePath: string): Promise<{
@@ -717,17 +718,7 @@ export async function requestRemediationReapproval(sessionId: string, filePath: 
     attempts: SessionAttempt[];
   };
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/remediation/reapproval`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ filePath })
-  });
-  if (!response.ok) {
-    throw new Error("Failed to request remediation approval");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     message: string;
@@ -742,7 +733,10 @@ export async function requestRemediationReapproval(sessionId: string, filePath: 
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];
     };
-  }>;
+  }>(`/sessions/${sessionId}/remediation/reapproval`, {
+    method: "POST",
+    body: JSON.stringify({ filePath })
+  }, "Request remediation approval");
 }
 
 export async function applyRemediationPreview(sessionId: string, filePath: string): Promise<{
@@ -765,17 +759,7 @@ export async function applyRemediationPreview(sessionId: string, filePath: strin
     attempts: SessionAttempt[];
   };
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/remediation/apply`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ filePath })
-  });
-  if (!response.ok) {
-    throw new Error("Failed to apply remediation file");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     message: string;
@@ -794,7 +778,10 @@ export async function applyRemediationPreview(sessionId: string, filePath: strin
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];
     };
-  }>;
+  }>(`/sessions/${sessionId}/remediation/apply`, {
+    method: "POST",
+    body: JSON.stringify({ filePath })
+  }, "Apply remediation file");
 }
 
 export async function getSessionTimeline(sessionId: string): Promise<{
@@ -802,15 +789,13 @@ export async function getSessionTimeline(sessionId: string): Promise<{
   status: string;
   timeline: SessionTimelineEvent[];
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/timeline`);
-  if (!response.ok) {
-    throw new Error("Failed to load session timeline");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     timeline: SessionTimelineEvent[];
-  }>;
+  }>(`/sessions/${sessionId}/timeline`, {
+    method: "GET"
+  }, "Load session timeline");
 }
 
 export async function getSessionAttempts(sessionId: string): Promise<{
@@ -818,13 +803,11 @@ export async function getSessionAttempts(sessionId: string): Promise<{
   status: string;
   attempts: SessionAttempt[];
 }> {
-  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/attempts`);
-  if (!response.ok) {
-    throw new Error("Failed to load session attempts");
-  }
-  return response.json() as Promise<{
+  return requestJson<{
     sessionId: string;
     status: string;
     attempts: SessionAttempt[];
-  }>;
+  }>(`/sessions/${sessionId}/attempts`, {
+    method: "GET"
+  }, "Load session attempts");
 }

@@ -18,6 +18,35 @@ Each phase must:
 5. Commit
 6. Update TASKS.md
 
+## First Run
+
+Install once at the repo root:
+
+```bash
+pnpm install
+```
+
+Required for most real flows:
+
+- LM Studio running with an OpenAI-compatible endpoint
+- `LM_STUDIO_BASE_URL` set if you are not using `http://127.0.0.1:1234/v1`
+
+Useful local overrides:
+
+```bash
+export AGENT_SESSION_STORE_PATH=/tmp/synthex-sessions.json
+export AGENT_SERVER_URL=http://127.0.0.1:8787
+export VITE_AGENT_SERVER_URL=http://127.0.0.1:8787
+```
+
+Run the core surfaces:
+
+```bash
+pnpm --filter @synthex/agent-server dev
+pnpm --filter @synthex/web-debugger dev
+pnpm --filter @synthex/zed-adapter start
+```
+
 ## Rules
 
 - Do not overbuild early
@@ -40,7 +69,22 @@ Each phase must:
 - To fully reset recovered session state:
   1. stop `agent-server`
   2. delete the state file
-  3. restart `agent-server`
+3. restart `agent-server`
+
+### Startup Expectations
+
+- `agent-server` now prints:
+  - `health` URL
+  - `ready` URL
+  - LM Studio target
+  - session store path
+- `GET /ready` is the quickest way to confirm runtime config and store health.
+- Fastify request logging is off by default to reduce noise.
+  Enable it with:
+
+```bash
+export SYNTHEX_HTTP_LOGS=true
+```
 
 ## Testing
 
@@ -51,6 +95,27 @@ Each phase must:
 
 - Verification behavior is now profile-driven (`investigation`, `bugfix`, `refactor`, `feature`, `test_fix`, `review`).
 - Use unified verification output (`unifiedVerification`) as the primary status signal; raw terminal/browser results remain available for debugging.
+
+### Troubleshooting
+
+Port conflict on `8787`:
+
+```bash
+lsof -nP -iTCP:8787 -sTCP:LISTEN
+PORT=8788 pnpm --filter @synthex/agent-server dev
+```
+
+Debugger cannot connect:
+
+- confirm `agent-server` is running
+- open `http://127.0.0.1:8787/health`
+- set `VITE_AGENT_SERVER_URL` if needed
+
+Zed adapter cannot connect:
+
+- confirm `agent-server` is running
+- set `AGENT_SERVER_URL`
+- run `pnpm --filter @synthex/zed-adapter validate:stdio`
 
 ## Integration Order
 

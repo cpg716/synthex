@@ -113,10 +113,27 @@ Context is appended to task text in a compact `Editor Context:` block.
 
 ## Local Dev Setup
 
+Required:
+
+- repo dependencies installed with `pnpm install`
+- `agent-server` running
+
+Optional:
+
+- `AGENT_SERVER_URL` only if the server is not on `http://localhost:8787`
+- Zed itself only when validating the editor-facing flow
+
 1. Start the agent server:
 
 ```bash
 pnpm --filter @synthex/agent-server dev
+```
+
+Recommended checks:
+
+```bash
+curl http://127.0.0.1:8787/health
+curl http://127.0.0.1:8787/ready
 ```
 
 2. Start the Zed adapter process boundary:
@@ -132,6 +149,12 @@ export AGENT_SERVER_URL=http://localhost:8787
 ```
 
 The adapter defaults to `http://localhost:8787`.
+
+If the adapter cannot connect:
+
+- confirm `agent-server` is reachable first
+- set `AGENT_SERVER_URL` explicitly
+- rerun `validate:stdio`
 
 ## Installable Packaging Strategy
 
@@ -169,6 +192,14 @@ Run adapter tests:
 ```bash
 pnpm --filter @synthex/zed-adapter test
 pnpm --filter @synthex/zed-adapter typecheck
+```
+
+Practical smoke sequence:
+
+```bash
+pnpm --filter @synthex/agent-server dev
+pnpm --filter @synthex/zed-adapter start
+echo '{"requestId":"r1","type":"initialize","payload":{"host":"zed","protocolVersion":"acp-stdio-v1"}}' | pnpm --filter @synthex/zed-adapter start
 ```
 
 Run stdio validation helper:

@@ -171,3 +171,23 @@ test("AgentServerClient maps latest session result endpoints", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("AgentServerClient surfaces helpful connectivity errors", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new TypeError("connect ECONNREFUSED 127.0.0.1:8787");
+  }) as typeof fetch;
+
+  try {
+    const client = new AgentServerClient({ baseUrl: "http://localhost:8787" });
+    await assert.rejects(
+      () => client.planTask({
+        repoPath: "/repo",
+        task: "task"
+      }),
+      /Failed to reach agent-server at http:\/\/localhost:8787.*set AGENT_SERVER_URL/i
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

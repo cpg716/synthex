@@ -102,16 +102,30 @@ export class AgentServerClient {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init.headers ?? {})
-      }
-    });
+    const url = `${this.baseUrl}${path}`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          ...(init.headers ?? {})
+        }
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to reach agent-server at ${this.baseUrl} for ${init.method ?? "GET"} ${path}. ` +
+        `Start agent-server first or set AGENT_SERVER_URL. ` +
+        `Original error: ${error instanceof Error ? error.message : "unknown network error"}`
+      );
+    }
+
     if (!response.ok) {
       const text = await response.text().catch(() => "");
-      throw new Error(`Agent server request failed (${response.status} ${response.statusText}): ${text}`);
+      const detail = text.trim().length > 0 ? ` ${text.trim()}` : "";
+      throw new Error(
+        `Agent server request failed for ${url} (${response.status} ${response.statusText}).${detail}`
+      );
     }
     return response.json() as Promise<T>;
   }

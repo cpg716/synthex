@@ -3,6 +3,7 @@ import type { PlanResponse, SessionAttempt, SessionTimelineEvent } from "./api/c
 import {
   applyRemediationPreview,
   decideApproval,
+  getAgentServerBaseUrl,
   getSessionAttempts,
   getSessionResult,
   getSessionTimeline,
@@ -258,6 +259,7 @@ export default function App() {
   const [timeline, setTimeline] = useState<SessionTimelineEvent[]>([]);
   const [attempts, setAttempts] = useState<SessionAttempt[]>([]);
   const [resumeMessage, setResumeMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilterState>(createDefaultHistoryFilter);
   const [highlightedSection, setHighlightedSection] = useState<EventJumpTarget["sectionId"] | null>(null);
@@ -268,28 +270,39 @@ export default function App() {
   const contextTraceRef = useRef<HTMLDivElement | null>(null);
   const toolGovernorAuditRef = useRef<HTMLDivElement | null>(null);
 
+  async function runWithErrorHandling(action: () => Promise<void>) {
+    try {
+      setErrorMessage("");
+      await action();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Unexpected debugger error.");
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await requestPlan({
-        sessionId: sessionId || undefined,
-        repoPath,
-        task,
-        workflowProfile: workflowProfile || undefined,
-        entryFile: entryFile || undefined,
-        verificationCommand: verificationCommand || undefined,
-        browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
+      await runWithErrorHandling(async () => {
+        const res = await requestPlan({
+          sessionId: sessionId || undefined,
+          repoPath,
+          task,
+          workflowProfile: workflowProfile || undefined,
+          entryFile: entryFile || undefined,
+          verificationCommand: verificationCommand || undefined,
+          browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
+        });
+        setResult(res);
+        if (res.sessionId) {
+          setSessionId(res.sessionId);
+        }
+        setPendingApprovals(res.pendingApproval ? [res.pendingApproval] : []);
+        setTimeline(res.recentHistory?.timeline ?? []);
+        setAttempts(res.recentHistory?.attempts ?? []);
+        setHistoryFilter(createDefaultHistoryFilter());
+        setResumeMessage("");
       });
-      setResult(res);
-      if (res.sessionId) {
-        setSessionId(res.sessionId);
-      }
-      setPendingApprovals(res.pendingApproval ? [res.pendingApproval] : []);
-      setTimeline(res.recentHistory?.timeline ?? []);
-      setAttempts(res.recentHistory?.attempts ?? []);
-      setHistoryFilter(createDefaultHistoryFilter());
-      setResumeMessage("");
     } finally {
       setLoading(false);
     }
@@ -299,103 +312,124 @@ export default function App() {
     if (!sessionId) {
       return;
     }
-    const approvals = await listPendingApprovals(sessionId);
-    setPendingApprovals(approvals.pendingApprovals);
+    await runWithErrorHandling(async () => {
+      const approvals = await listPendingApprovals(sessionId);
+      setPendingApprovals(approvals.pendingApprovals);
+    });
   }
 
   async function refreshLatestResult() {
     if (!sessionId) {
       return;
     }
-    const latest = await getSessionResult(sessionId);
-    if (latest.latestResult) {
-      setResult(latest.latestResult);
-    }
-    setTimeline(latest.recentHistory?.timeline ?? []);
-    setAttempts(latest.recentHistory?.attempts ?? []);
+    await runWithErrorHandling(async () => {
+      const latest = await getSessionResult(sessionId);
+      if (latest.latestResult) {
+        setResult(latest.latestResult);
+      }
+      setTimeline(latest.recentHistory?.timeline ?? []);
+      setAttempts(latest.recentHistory?.attempts ?? []);
+    });
   }
 
   async function refreshHistory() {
     if (!sessionId) {
       return;
     }
-    const [timelineResponse, attemptResponse] = await Promise.all([
-      getSessionTimeline(sessionId),
-      getSessionAttempts(sessionId)
-    ]);
-    setTimeline(timelineResponse.timeline);
-    setAttempts(attemptResponse.attempts);
+    await runWithErrorHandling(async () => {
+      const [timelineResponse, attemptResponse] = await Promise.all([
+        getSessionTimeline(sessionId),
+        getSessionAttempts(sessionId)
+      ]);
+      setTimeline(timelineResponse.timeline);
+      setAttempts(attemptResponse.attempts);
+    });
   }
 
   async function onDecision(approvalId: string, decision: "approve" | "deny" | "cancel") {
     if (!sessionId) {
       return;
     }
-    await decideApproval(sessionId, approvalId, decision);
-    await refreshApprovals();
-    await refreshLatestResult();
+    await runWithErrorHandling(async () => {
+      await decideApproval(sessionId, approvalId, decision);
+      const [approvals, latest] = await Promise.all([
+        listPendingApprovals(sessionId),
+        getSessionResult(sessionId)
+      ]);
+      setPendingApprovals(approvals.pendingApprovals);
+      if (latest.latestResult) {
+        setResult(latest.latestResult);
+      }
+      setTimeline(latest.recentHistory?.timeline ?? []);
+      setAttempts(latest.recentHistory?.attempts ?? []);
+    });
   }
 
   async function onResume() {
     if (!sessionId) {
       return;
     }
-    const resumed = await resumeSession(sessionId, {
-      verificationCommand: verificationCommand || undefined,
-      browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
+    await runWithErrorHandling(async () => {
+      const resumed = await resumeSession(sessionId, {
+        verificationCommand: verificationCommand || undefined,
+        browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
+      });
+      setResumeMessage(resumed.message);
+      if (resumed.latestResult) {
+        setResult(resumed.latestResult);
+      }
+      setTimeline(resumed.recentHistory?.timeline ?? []);
+      setAttempts(resumed.recentHistory?.attempts ?? []);
+      const approvals = await listPendingApprovals(sessionId);
+      setPendingApprovals(approvals.pendingApprovals);
     });
-    setResumeMessage(resumed.message);
-    if (resumed.latestResult) {
-      setResult(resumed.latestResult);
-    }
-    setTimeline(resumed.recentHistory?.timeline ?? []);
-    setAttempts(resumed.recentHistory?.attempts ?? []);
-    await refreshApprovals();
-    await refreshHistory();
   }
 
   async function onRePreviewUnresolved() {
     if (!sessionId) {
       return;
     }
-    const response = await rePreviewUnresolved(sessionId);
-    setResumeMessage(response.message);
-    if (response.latestResult) {
-      setResult(response.latestResult);
-    }
-    setTimeline(response.recentHistory?.timeline ?? []);
-    setAttempts(response.recentHistory?.attempts ?? []);
-    await refreshHistory();
+    await runWithErrorHandling(async () => {
+      const response = await rePreviewUnresolved(sessionId);
+      setResumeMessage(response.message);
+      if (response.latestResult) {
+        setResult(response.latestResult);
+      }
+      setTimeline(response.recentHistory?.timeline ?? []);
+      setAttempts(response.recentHistory?.attempts ?? []);
+    });
   }
 
   async function onRequestRemediationApproval(filePath: string) {
     if (!sessionId) {
       return;
     }
-    const response = await requestRemediationReapproval(sessionId, filePath);
-    setResumeMessage(response.message);
-    if (response.latestResult) {
-      setResult(response.latestResult);
-    }
-    setPendingApprovals(response.pendingApprovals as PendingApproval[]);
-    setTimeline(response.recentHistory?.timeline ?? []);
-    setAttempts(response.recentHistory?.attempts ?? []);
-    await refreshHistory();
+    await runWithErrorHandling(async () => {
+      const response = await requestRemediationReapproval(sessionId, filePath);
+      setResumeMessage(response.message);
+      if (response.latestResult) {
+        setResult(response.latestResult);
+      }
+      setPendingApprovals(response.pendingApprovals as PendingApproval[]);
+      setTimeline(response.recentHistory?.timeline ?? []);
+      setAttempts(response.recentHistory?.attempts ?? []);
+    });
   }
 
   async function onApplyRemediationFile(filePath: string) {
     if (!sessionId) {
       return;
     }
-    const response = await applyRemediationPreview(sessionId, filePath);
-    setResumeMessage(response.message);
-    if (response.latestResult) {
-      setResult(response.latestResult);
-    }
-    setPendingApprovals(response.pendingApprovals as PendingApproval[]);
-    setTimeline(response.recentHistory?.timeline ?? []);
-    setAttempts(response.recentHistory?.attempts ?? []);
-    await refreshHistory();
+    await runWithErrorHandling(async () => {
+      const response = await applyRemediationPreview(sessionId, filePath);
+      setResumeMessage(response.message);
+      if (response.latestResult) {
+        setResult(response.latestResult);
+      }
+      setPendingApprovals(response.pendingApprovals as PendingApproval[]);
+      setTimeline(response.recentHistory?.timeline ?? []);
+      setAttempts(response.recentHistory?.attempts ?? []);
+    });
   }
 
   const summaryCards = buildSummaryCards(result, pendingApprovals, attempts, timeline);
@@ -463,7 +497,17 @@ export default function App() {
             A compact view over workflow decisions, verification, apply/remediation state, and session history.
             Human-readable summaries come first, with raw detail available where you need it.
           </p>
+          <p style={{ ...mutedTextStyle, maxWidth: 780 }}>
+            Connected agent-server: <code>{getAgentServerBaseUrl()}</code>
+          </p>
         </header>
+
+        {errorMessage && (
+          <div style={{ ...cardStyle, borderColor: "#f0b1ab", background: "#fff7f7" }}>
+            <p style={{ margin: 0, fontWeight: 700, color: "#b42318" }}>Debugger action failed</p>
+            <p style={{ ...mutedTextStyle, marginTop: 8 }}>{errorMessage}</p>
+          </div>
+        )}
 
         <Section title="Run a Session" subtitle="Start a new task or continue an existing session from the same debugger surface.">
           <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
