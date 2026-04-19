@@ -27,7 +27,9 @@ export interface ControlModelDecisionTrace {
     | "refinement_decision"
     | "targeted_refinement"
     | "precision_localization"
-    | "patch_escalation";
+    | "patch_escalation"
+    | "partial_conflict_remediation"
+    | "repreview_generation";
   summary: string;
   rationale: string[];
   selectedWorkflow?: WorkflowKind;
@@ -57,4 +59,6 @@ export interface ContextTrace {
   refinementDecision: ControlModelRefinementDecision | null;
   escalationDecision: ControlModelPatchEscalationDecision | null;
   targetedRefinement: TargetedRefinementInputBundle | null;
+  remediationSummary?: string | null;
+  rePreviewSummary?: string | null;
 }

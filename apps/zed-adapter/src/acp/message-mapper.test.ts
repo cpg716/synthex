@@ -95,6 +95,11 @@ const planResponse: AgentPlanResponse = {
   },
   patchPreview: null,
   patchApplyResult: null,
+  remediation: null,
+  remediationSummary: null,
+  remediationFiles: [],
+  rePreviewAvailable: false,
+  rePreviewResult: null,
   verificationResult: null,
   browserVerificationResult: null,
   executionTrace: null,
@@ -116,6 +121,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.refinementAttempted, false);
   assert.deepEqual(mapped.plan.steps, ["a"]);
   assert.equal(mapped.patchApplyResult, null);
+  assert.equal(mapped.rePreviewAvailable, false);
   assert.deepEqual(mapped.recentHistory.timeline, []);
 });
 
@@ -150,6 +156,11 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       plan: planResponse.plan,
       patchPreview: null,
       patchApplyResult: null,
+      remediation: null,
+      remediationSummary: null,
+      remediationFiles: [],
+      rePreviewAvailable: false,
+      rePreviewResult: null,
       verificationResult: null,
       browserVerificationResult: null,
       executionTrace: null,
@@ -169,6 +180,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   assert.equal(mapped.latest?.plan.summary, "s");
   assert.equal(mapped.patchApplyResult, null);
   assert.equal(mapped.latest?.patchApplyResult, null);
+  assert.equal(mapped.rePreviewAvailable, false);
   assert.deepEqual(mapped.recentHistory.attempts, []);
 });
 
@@ -325,6 +337,57 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
     workflowProfile: planResponse.workflowProfile,
     controlModel: planResponse.controlModel,
     patchApplyResult,
+    remediation: {
+      filesApplied: ["/repo/a.ts"],
+      unresolvedFiles: ["/repo/b.ts"],
+      summary: "/repo/b.ts still needs attention after safe apply.",
+      remediationFiles: [{
+        filePath: "/repo/b.ts",
+        conflictKind: "missing_anchor",
+        refusalReason: "beforeSnippet anchor was not found in the target file.",
+        explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+        suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
+        rePreviewAllowed: true,
+        evidenceSummary: "anchor matches=0; preview confidence=0.80"
+      }],
+      rePreviewAvailable: false,
+      rePreviewReason: "Focused re-preview already generated for the unresolved files.",
+      source: "patch-remediation-v1"
+    },
+    remediationSummary: "/repo/b.ts still needs attention after safe apply.",
+    remediationFiles: [{
+      filePath: "/repo/b.ts",
+      conflictKind: "missing_anchor",
+      refusalReason: "beforeSnippet anchor was not found in the target file.",
+      explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+      suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
+      rePreviewAllowed: true,
+      evidenceSummary: "anchor matches=0; preview confidence=0.80"
+    }],
+    rePreviewAvailable: false,
+    rePreviewResult: {
+      targetFilePaths: ["/repo/b.ts"],
+      patchPreview: {
+        filePath: "/repo/b.ts",
+        beforeSnippet: "x",
+        afterSnippet: "y",
+        rationale: "Retry B only.",
+        confidence: 0.8,
+        summary: "Prepared 1 focused file patch.",
+        fileCount: 1,
+        totalLineDelta: 0,
+        filePatches: [{
+          filePath: "/repo/b.ts",
+          beforeSnippet: "x",
+          afterSnippet: "y",
+          rationale: "Retry B only.",
+          confidence: 0.8
+        }]
+      },
+      summary: "Focused re-preview generated for /repo/b.ts.",
+      traceId: "trace-repreview",
+      source: "patch-repreview-v1"
+    },
     unifiedVerification: planResponse.unifiedVerification,
     verificationResult: null,
     browserVerificationResult: null,
@@ -373,6 +436,57 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
         ]
       },
       patchApplyResult,
+      remediation: {
+        filesApplied: ["/repo/a.ts"],
+        unresolvedFiles: ["/repo/b.ts"],
+        summary: "/repo/b.ts still needs attention after safe apply.",
+        remediationFiles: [{
+          filePath: "/repo/b.ts",
+          conflictKind: "missing_anchor",
+          refusalReason: "beforeSnippet anchor was not found in the target file.",
+          explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+          suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
+          rePreviewAllowed: true,
+          evidenceSummary: "anchor matches=0; preview confidence=0.80"
+        }],
+        rePreviewAvailable: false,
+        rePreviewReason: "Focused re-preview already generated for the unresolved files.",
+        source: "patch-remediation-v1"
+      },
+      remediationSummary: "/repo/b.ts still needs attention after safe apply.",
+      remediationFiles: [{
+        filePath: "/repo/b.ts",
+        conflictKind: "missing_anchor",
+        refusalReason: "beforeSnippet anchor was not found in the target file.",
+        explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+        suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
+        rePreviewAllowed: true,
+        evidenceSummary: "anchor matches=0; preview confidence=0.80"
+      }],
+      rePreviewAvailable: false,
+      rePreviewResult: {
+        targetFilePaths: ["/repo/b.ts"],
+        patchPreview: {
+          filePath: "/repo/b.ts",
+          beforeSnippet: "x",
+          afterSnippet: "y",
+          rationale: "Retry B only.",
+          confidence: 0.8,
+          summary: "Prepared 1 focused file patch.",
+          fileCount: 1,
+          totalLineDelta: 0,
+          filePatches: [{
+            filePath: "/repo/b.ts",
+            beforeSnippet: "x",
+            afterSnippet: "y",
+            rationale: "Retry B only.",
+            confidence: 0.8
+          }]
+        },
+        summary: "Focused re-preview generated for /repo/b.ts.",
+        traceId: "trace-repreview",
+        source: "patch-repreview-v1"
+      },
       verificationResult: null,
       browserVerificationResult: null,
       executionTrace: null,
@@ -388,6 +502,9 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
   const mapped = mapResumeResponseToZed(resumeResponse);
   assert.equal(mapped.patchApplyResult?.partial, true);
   assert.deepEqual(mapped.patchApplyResult?.filesApplied, ["/repo/a.ts"]);
+  assert.equal(mapped.remediationSummary, "/repo/b.ts still needs attention after safe apply.");
+  assert.equal(mapped.rePreviewResult?.targetFilePaths[0], "/repo/b.ts");
   assert.equal(mapped.latest?.patchPreview?.filePatches?.length, 2);
   assert.equal(mapped.latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
+  assert.equal(mapped.latest?.rePreviewResult?.patchPreview.filePatches?.length, 1);
 });

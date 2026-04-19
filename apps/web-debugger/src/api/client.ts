@@ -187,6 +187,33 @@ export interface PlanResponse {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: {
+    filesApplied: string[];
+    unresolvedFiles: string[];
+    summary: string;
+    remediationFiles: Array<{
+      filePath: string;
+      conflictKind: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence" | null;
+      refusalReason: string;
+      explanation: string;
+      suggestedNextStep: string;
+      rePreviewAllowed: boolean;
+      evidenceSummary?: string;
+    }>;
+    rePreviewAvailable: boolean;
+    rePreviewReason: string | null;
+    source: "patch-remediation-v1";
+  } | null;
+  remediationSummary?: string | null;
+  remediationFiles?: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: {
+    targetFilePaths: string[];
+    patchPreview: NonNullable<PlanResponse["patchPreview"]>;
+    summary: string;
+    traceId: string;
+    source: "patch-repreview-v1";
+  } | null;
   patchApplyResult?: {
     filesAttempted: string[];
     filesApplied: string[];
@@ -300,7 +327,7 @@ export interface PlanResponse {
       reason: string;
     }>;
     controlModelDecisions: Array<{
-      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation";
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation";
       summary: string;
       rationale: string[];
       selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
@@ -318,6 +345,8 @@ export interface PlanResponse {
     refinementDecision: NonNullable<PlanResponse["controlModel"]>["refinementDecision"];
     escalationDecision: NonNullable<PlanResponse["controlModel"]>["escalationDecision"];
     targetedRefinement: NonNullable<PlanResponse["targetedRefinement"]>;
+    remediationSummary?: string | null;
+    rePreviewSummary?: string | null;
   } | null;
   toolGovernorAudit?: Array<{
     traceId: string;
@@ -361,6 +390,8 @@ export interface SessionTimelineEvent {
     | "approval_decided"
     | "session_resumed"
     | "patch_applied"
+    | "remediation_suggested"
+    | "repreview_generated"
     | "terminal_verification_run"
     | "browser_verification_run"
     | "verification_result_aggregated"
@@ -390,6 +421,8 @@ export interface SessionAttempt {
   refinementSummary?: string;
   refinementInputSummary?: string;
   escalationSummary?: string;
+  remediationSummary?: string;
+  rePreviewSummary?: string;
   blockedReason?: string;
 }
 
@@ -507,6 +540,50 @@ export async function resumeSession(
     verificationResult: PlanResponse["verificationResult"];
     browserVerificationResult: PlanResponse["browserVerificationResult"];
     pendingApprovals: Array<{ id: string }>;
+    latestResult: PlanResponse | null;
+    recentHistory: {
+      timeline: SessionTimelineEvent[];
+      attempts: SessionAttempt[];
+    };
+  }>;
+}
+
+export async function rePreviewUnresolved(sessionId: string): Promise<{
+  sessionId: string;
+  status: string;
+  message: string;
+  remediation: PlanResponse["remediation"];
+  remediationSummary: string | null;
+  remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+  rePreviewAvailable: boolean;
+  rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+  patchApplyResult: PlanResponse["patchApplyResult"];
+  latestResult: PlanResponse | null;
+  recentHistory: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/repreview`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({})
+  });
+  if (!response.ok) {
+    throw new Error("Failed to generate focused re-preview");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    message: string;
+    remediation: PlanResponse["remediation"];
+    remediationSummary: string | null;
+    remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+    rePreviewAvailable: boolean;
+    rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+    patchApplyResult: PlanResponse["patchApplyResult"];
     latestResult: PlanResponse | null;
     recentHistory: {
       timeline: SessionTimelineEvent[];

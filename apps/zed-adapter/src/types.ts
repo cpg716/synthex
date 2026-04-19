@@ -299,6 +299,34 @@ export interface PatchApplyResultShape {
   source: "patch-apply-v1";
 }
 
+export interface PatchRemediationFileShape {
+  filePath: string;
+  conflictKind: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence" | null;
+  refusalReason: string;
+  explanation: string;
+  suggestedNextStep: string;
+  rePreviewAllowed: boolean;
+  evidenceSummary?: string;
+}
+
+export interface PatchRemediationSummaryShape {
+  filesApplied: string[];
+  unresolvedFiles: string[];
+  summary: string;
+  remediationFiles: PatchRemediationFileShape[];
+  rePreviewAvailable: boolean;
+  rePreviewReason: string | null;
+  source: "patch-remediation-v1";
+}
+
+export interface PatchRePreviewResultShape {
+  targetFilePaths: string[];
+  patchPreview: PatchPreviewShape;
+  summary: string;
+  traceId: string;
+  source: "patch-repreview-v1";
+}
+
 export interface ToolDecisionShape {
   traceId: string;
   action: string;
@@ -317,7 +345,7 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
@@ -336,6 +364,8 @@ export interface ContextTraceShape {
   refinementDecision: ControlModelRefinementDecisionShape | null;
   escalationDecision: ControlModelPatchEscalationDecisionShape | null;
   targetedRefinement: TargetedRefinementInputBundleShape | null;
+  remediationSummary?: string | null;
+  rePreviewSummary?: string | null;
 }
 
 export interface TerminalVerificationShape {
@@ -404,6 +434,8 @@ export interface SessionTimelineEventShape {
     | "approval_decided"
     | "session_resumed"
     | "patch_applied"
+    | "remediation_suggested"
+    | "repreview_generated"
     | "terminal_verification_run"
     | "browser_verification_run"
     | "verification_result_aggregated"
@@ -433,6 +465,8 @@ export interface SessionAttemptShape {
   refinementSummary?: string;
   refinementInputSummary?: string;
   escalationSummary?: string;
+  remediationSummary?: string;
+  rePreviewSummary?: string;
   blockedReason?: string;
 }
 
@@ -465,6 +499,11 @@ export interface AgentPlanResponse {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: PatchRemediationSummaryShape | null;
+  remediationSummary?: string | null;
+  remediationFiles?: PatchRemediationFileShape[];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: PatchRePreviewResultShape | null;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   patchApplyResult?: PatchApplyResultShape | null;
@@ -505,6 +544,11 @@ export interface AgentResumeResponse {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: PatchRemediationSummaryShape | null;
+  remediationSummary?: string | null;
+  remediationFiles?: PatchRemediationFileShape[];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: PatchRePreviewResultShape | null;
   unifiedVerification: UnifiedVerificationShape;
   patchApplyResult?: PatchApplyResultShape | null;
   verificationResult: TerminalVerificationShape | null;
@@ -534,6 +578,11 @@ export interface AgentLatestSessionResponse {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: PatchRemediationSummaryShape | null;
+  remediationSummary?: string | null;
+  remediationFiles?: PatchRemediationFileShape[];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: PatchRePreviewResultShape | null;
   unifiedVerification?: UnifiedVerificationShape | null;
   patchApplyResult?: PatchApplyResultShape | null;
   latestResult: AgentResumeResponse["latestResult"];
@@ -572,6 +621,11 @@ export interface ZedSessionStartResult {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: PatchRemediationSummaryShape | null;
+  remediationSummary?: string | null;
+  remediationFiles?: PatchRemediationFileShape[];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: PatchRePreviewResultShape | null;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   patchApplyResult?: PatchApplyResultShape | null;
@@ -606,6 +660,11 @@ export interface ZedResumeResult {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  remediation?: PatchRemediationSummaryShape | null;
+  remediationSummary?: string | null;
+  remediationFiles?: PatchRemediationFileShape[];
+  rePreviewAvailable?: boolean;
+  rePreviewResult?: PatchRePreviewResultShape | null;
   unifiedVerification: UnifiedVerificationShape;
   patchApplyResult?: PatchApplyResultShape | null;
   pendingApprovals: PendingApprovalShape[];

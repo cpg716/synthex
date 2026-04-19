@@ -203,6 +203,137 @@ test("session resume reports partial multi-file apply conflict details", async (
     assert.deepEqual(resumeBody.patchApplyResult?.filesApplied, [entryFile]);
     assert.deepEqual(resumeBody.patchApplyResult?.filesSkipped, [helperFile]);
     assert.equal(resumeBody.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
+    assert.equal(resumeBody.remediationSummary.includes("still needs attention"), true);
+    assert.equal(resumeBody.rePreviewAvailable, true);
+    assert.equal(resumeBody.remediationFiles[0]?.filePath, helperFile);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("session repreview endpoint only regenerates unresolved files once", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-repreview-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const z = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile, helperFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    if (callCount === 2) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "Prepared 2 file patches.",
+            confidence: 0.8,
+            filePatches: [
+              {
+                filePath: entryFile,
+                beforeSnippet: "const z = 1;\n",
+                afterSnippet: "const z = 2;\n",
+                rationale: "Update entry.",
+                confidence: 0.8
+              },
+              {
+                filePath: helperFile,
+                beforeSnippet: "export const helper = 1;\n",
+                afterSnippet: "export const helper = 2;\n",
+                rationale: "Update helper.",
+                confidence: 0.8
+              }
+            ]
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          summary: "Prepared 2 focused file patches.",
+          confidence: 0.8,
+          filePatches: [
+            {
+              filePath: helperFile,
+              beforeSnippet: "export const helper = 9;\n",
+              afterSnippet: "export const helper = 2;\n",
+              rationale: "Retry helper only.",
+              confidence: 0.82
+            },
+            {
+              filePath: entryFile,
+              beforeSnippet: "const z = 2;\n",
+              afterSnippet: "const z = 3;\n",
+              rationale: "This should be filtered out.",
+              confidence: 0.9
+            }
+          ]
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+    });
+    const body = planned.json() as any;
+    const sessionId = body.sessionId as string;
+    const approvalId = body.pendingApproval?.id as string;
+
+    await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${approvalId}`,
+      payload: { decision: "approve" }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {}
+    });
+
+    const repreview = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/repreview`,
+      payload: {}
+    });
+    assert.equal(repreview.statusCode, 200);
+    const repreviewBody = repreview.json() as any;
+    assert.equal(repreviewBody.rePreviewResult?.targetFilePaths.length, 1);
+    assert.deepEqual(repreviewBody.rePreviewResult?.targetFilePaths, [helperFile]);
+    assert.deepEqual(repreviewBody.rePreviewResult?.patchPreview?.filePatches?.map((item: any) => item.filePath), [helperFile]);
+    assert.equal(repreviewBody.rePreviewAvailable, false);
+    assert.equal(repreviewBody.latestResult?.rePreviewResult?.patchPreview?.filePatches?.length, 1);
+
+    const second = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/repreview`,
+      payload: {}
+    });
+    assert.equal(second.statusCode, 409);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

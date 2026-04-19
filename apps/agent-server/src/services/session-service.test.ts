@@ -13,6 +13,7 @@ import {
   getSessionTimeline,
   initializeSessionStore,
   listPendingApprovals,
+  recordRePreviewResult,
   recordPlanResult,
   resetSessionStoreForTests,
   resumeSession
@@ -271,8 +272,80 @@ test("multi-file apply records partial conflict without corrupting unaffected fi
   assert.deepEqual(latest?.patchApplyResult?.filesApplied, [entryFile]);
   assert.deepEqual(latest?.patchApplyResult?.filesSkipped, [helperFile]);
   assert.equal(latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
+  assert.equal(latest?.remediation?.summary.includes("still needs attention"), true);
+  assert.equal(latest?.remediation?.rePreviewAvailable, true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.filePath, helperFile);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.suggestedNextStep.includes("re-preview"), true);
   assert.equal((await fs.readFile(entryFile, "utf8")).includes("const x = 2;"), true);
   assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 9;\n");
+});
+
+test("recordRePreviewResult stores a focused re-preview and closes availability", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-repreview-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-repreview"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  const pending = listPendingApprovals(session.id);
+  await decideApproval(session.id, pending[0]!.id, "approve");
+  await resumeSession(session.id);
+
+  const updated = recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-repreview-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+
+  const latest = getLatestSessionResultSnapshot(updated.id)?.latestResult;
+  assert.equal(latest?.rePreviewResult?.targetFilePaths[0], helperFile);
+  assert.equal(latest?.remediation?.rePreviewAvailable, false);
+  assert.equal(latest?.remediation?.rePreviewReason?.includes("already generated"), true);
+  assert.equal(getSessionTimeline(updated.id).some((event) => event.type === "repreview_generated"), true);
+  assert.equal(getSessionAttempts(updated.id).some((attempt) => attempt.trigger === "repreview_unresolved"), true);
 });
 
 test("multi-file apply refuses ambiguous anchors safely", async () => {

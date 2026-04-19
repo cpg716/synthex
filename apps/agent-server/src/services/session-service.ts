@@ -18,6 +18,8 @@ import type {
   ControlModelRetryStrategy,
   ControlModelTaskClassification,
   ExecutionTrace,
+  PatchRePreviewResult,
+  PatchRemediationSummary,
   PatchPreview,
   PatchApplyResult,
   TaskPlan,
@@ -54,6 +56,8 @@ export type SessionEventType =
   | "approval_decided"
   | "session_resumed"
   | "patch_applied"
+  | "remediation_suggested"
+  | "repreview_generated"
   | "terminal_verification_run"
   | "browser_verification_run"
   | "verification_result_aggregated"
@@ -76,7 +80,7 @@ const MAX_SUMMARY_LENGTH = 220;
 const MAX_PAYLOAD_STRING_LENGTH = 140;
 const MAX_PAYLOAD_KEYS = 8;
 const MAX_REASON_LENGTH = 160;
-const SESSION_STORE_VERSION = 5;
+const SESSION_STORE_VERSION = 6;
 const MIN_APPLY_CONFIDENCE = 0.5;
 
 export interface PendingApproval {
@@ -122,6 +126,8 @@ export interface SessionAttemptRecord {
   refinementSummary?: string;
   refinementInputSummary?: string;
   escalationSummary?: string;
+  remediationSummary?: string;
+  rePreviewSummary?: string;
   blockedReason?: string;
 }
 
@@ -144,6 +150,8 @@ export interface SessionResultSnapshot {
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
   patchApplyResult: PatchApplyResult | null;
+  remediation: PatchRemediationSummary | null;
+  rePreviewResult: PatchRePreviewResult | null;
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
   unifiedVerification: UnifiedVerificationResult;
@@ -189,6 +197,8 @@ export interface PlanResultInput {
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
   patchApplyResult?: PatchApplyResult | null;
+  remediation?: PatchRemediationSummary | null;
+  rePreviewResult?: PatchRePreviewResult | null;
   verificationResult?: VerificationResult | null;
   browserVerificationResult?: BrowserVerificationResult | null;
   executionTrace: ExecutionTrace | null;
@@ -277,6 +287,32 @@ const patchApplyResultSchema = z.object({
   source: z.literal("patch-apply-v1")
 });
 
+const patchRemediationSummarySchema = z.object({
+  filesApplied: z.array(z.string()),
+  unresolvedFiles: z.array(z.string()),
+  summary: z.string(),
+  remediationFiles: z.array(z.object({
+    filePath: z.string(),
+    conflictKind: z.enum(["outside_repo", "invalid_anchor", "missing_anchor", "ambiguous_anchor", "duplicate_target", "read_failed", "write_failed", "low_confidence"]).nullable(),
+    refusalReason: z.string(),
+    explanation: z.string(),
+    suggestedNextStep: z.string(),
+    rePreviewAllowed: z.boolean(),
+    evidenceSummary: z.string().optional()
+  })),
+  rePreviewAvailable: z.boolean(),
+  rePreviewReason: z.string().nullable(),
+  source: z.literal("patch-remediation-v1")
+});
+
+const patchRePreviewResultSchema = z.object({
+  targetFilePaths: z.array(z.string()),
+  patchPreview: patchPreviewSchema,
+  summary: z.string(),
+  traceId: z.string(),
+  source: z.literal("patch-repreview-v1")
+});
+
 const sessionTimelineEventSchema = z.object({
   id: z.string(),
   sessionId: z.string(),
@@ -293,6 +329,8 @@ const sessionTimelineEventSchema = z.object({
     "approval_decided",
     "session_resumed",
     "patch_applied",
+    "remediation_suggested",
+    "repreview_generated",
     "terminal_verification_run",
     "browser_verification_run",
     "verification_result_aggregated",
@@ -323,6 +361,8 @@ const sessionAttemptRecordSchema = z.object({
   refinementSummary: z.string().optional(),
   refinementInputSummary: z.string().optional(),
   escalationSummary: z.string().optional(),
+  remediationSummary: z.string().optional(),
+  rePreviewSummary: z.string().optional(),
   blockedReason: z.string().optional()
 });
 
@@ -360,6 +400,8 @@ const sessionResultSnapshotSchema = z.object({
   plan: taskPlanSchema,
   patchPreview: patchPreviewSchema.nullable(),
   patchApplyResult: patchApplyResultSchema.nullable().optional(),
+  remediation: patchRemediationSummarySchema.nullable().optional(),
+  rePreviewResult: patchRePreviewResultSchema.nullable().optional(),
   verificationResult: z.unknown().nullable(),
   browserVerificationResult: z.unknown().nullable(),
   unifiedVerification: z.object({
@@ -426,7 +468,7 @@ const persistedSessionSchema = z.object({
 });
 
 const persistedStoreSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -681,6 +723,158 @@ function updateLatestPatchApplyResult(
   };
 }
 
+function updateLatestRemediation(
+  session: TaskSessionRecord,
+  remediation: PatchRemediationSummary | null
+): void {
+  if (!session.latestResult) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    remediation
+  };
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.remediationSummary = remediation?.summary ?? null;
+  }
+}
+
+function updateLatestRePreviewResult(
+  session: TaskSessionRecord,
+  rePreviewResult: PatchRePreviewResult | null
+): void {
+  if (!session.latestResult) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    rePreviewResult
+  };
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.rePreviewSummary = rePreviewResult?.summary ?? null;
+  }
+}
+
+function describeRemediationConflict(conflictKind: PatchApplyResult["conflicts"][number]["kind"] | null): {
+  explanation: string;
+  nextStep: string;
+  rePreviewAllowed: boolean;
+} {
+  switch (conflictKind) {
+    case "missing_anchor":
+      return {
+        explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+        nextStep: "Generate a focused re-preview against the current file contents before applying again.",
+        rePreviewAllowed: true
+      };
+    case "ambiguous_anchor":
+      return {
+        explanation: "The preview anchor matched more than once, so apply could not safely choose a target range.",
+        nextStep: "Generate a focused re-preview with a more specific snippet for this file.",
+        rePreviewAllowed: true
+      };
+    case "low_confidence":
+      return {
+        explanation: "The proposed file patch did not meet the safe apply confidence threshold.",
+        nextStep: "Re-preview this file with tighter context and a clearer bounded change.",
+        rePreviewAllowed: true
+      };
+    case "duplicate_target":
+      return {
+        explanation: "The same file appeared more than once in the multi-file preview, so the duplicate entry was refused.",
+        nextStep: "Re-preview the unresolved file subset so only one patch entry is produced per file.",
+        rePreviewAllowed: true
+      };
+    case "invalid_anchor":
+      return {
+        explanation: "The proposed before-snippet was not valid enough to use as a safe apply anchor.",
+        nextStep: "Re-preview this file with a clearer matching snippet before trying again.",
+        rePreviewAllowed: true
+      };
+    case "read_failed":
+      return {
+        explanation: "The file could not be read during apply, so the change was skipped safely.",
+        nextStep: "Restore file readability, then generate a focused re-preview for the unresolved file.",
+        rePreviewAllowed: true
+      };
+    case "write_failed":
+      return {
+        explanation: "The file could not be written after a safe match, so Synthex stopped before corrupting it.",
+        nextStep: "Resolve the write issue, then generate a focused re-preview for the unresolved file.",
+        rePreviewAllowed: true
+      };
+    case "outside_repo":
+      return {
+        explanation: "The proposed target path falls outside the repo boundary and is blocked by policy.",
+        nextStep: "Keep the change scoped to repo files before trying again.",
+        rePreviewAllowed: false
+      };
+    default:
+      return {
+        explanation: "The file was refused safely and still needs attention before another apply attempt.",
+        nextStep: "Use a focused re-preview for the unresolved file if the change still looks valid.",
+        rePreviewAllowed: true
+      };
+  }
+}
+
+function buildPatchRemediationSummary(input: {
+  patchApplyResult: PatchApplyResult | null;
+  patchPreview: PatchPreview | null;
+  rePreviewResult?: PatchRePreviewResult | null;
+}): PatchRemediationSummary | null {
+  if (!input.patchApplyResult) {
+    return null;
+  }
+
+  const unresolvedResults = input.patchApplyResult.results.filter((item) => item.status !== "applied");
+  if (unresolvedResults.length === 0) {
+    return null;
+  }
+
+  const patchEntries = getPatchEntries(input.patchPreview);
+  const patchEntriesByFile = new Map(patchEntries.map((entry) => [entry.filePath, entry] as const));
+  const remediationFiles = unresolvedResults.map((result) => {
+    const entry = patchEntriesByFile.get(result.filePath);
+    const details = describeRemediationConflict(result.conflictKind ?? null);
+    const evidenceBits = [
+      result.matchCount !== null ? `anchor matches=${result.matchCount}` : null,
+      entry ? `preview confidence=${entry.confidence.toFixed(2)}` : null,
+      entry?.rationale ? `preview rationale=${truncateText(entry.rationale, 80)}` : null
+    ].filter(Boolean);
+
+    return {
+      filePath: result.filePath,
+      conflictKind: result.conflictKind ?? null,
+      refusalReason: result.reason,
+      explanation: details.explanation,
+      suggestedNextStep: details.nextStep,
+      rePreviewAllowed: details.rePreviewAllowed,
+      evidenceSummary: evidenceBits.length > 0 ? truncateText(evidenceBits.join("; "), MAX_SUMMARY_LENGTH) : undefined
+    };
+  });
+
+  const rePreviewAvailable = !input.rePreviewResult && remediationFiles.some((item) => item.rePreviewAllowed);
+  const unresolvedFiles = remediationFiles.map((item) => item.filePath);
+  const summary = unresolvedFiles.length === 1
+    ? `${compactPath(unresolvedFiles[0]!)} still needs attention after safe apply.`
+    : `${unresolvedFiles.length} files still need attention after safe apply.`;
+
+  return {
+    filesApplied: input.patchApplyResult.filesApplied,
+    unresolvedFiles,
+    summary,
+    remediationFiles,
+    rePreviewAvailable,
+    rePreviewReason: input.rePreviewResult
+      ? "Focused re-preview already generated for the unresolved files."
+      : rePreviewAvailable
+        ? "Focused re-preview is available for unresolved files."
+        : "Focused re-preview is not available for the unresolved files.",
+    source: "patch-remediation-v1"
+  };
+}
+
 function buildRefinementAndEscalationForStop(session: TaskSessionRecord, input: {
   workflow: WorkflowKind;
   reasonKind: ControlModelRefinementDecision["reasonKind"];
@@ -752,7 +946,7 @@ function updateAttempt(
   patch: Partial<
     Pick<
       SessionAttemptRecord,
-      "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "refinementInputSummary" | "escalationSummary" | "blockedReason"
+      "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "refinementInputSummary" | "escalationSummary" | "remediationSummary" | "rePreviewSummary" | "blockedReason"
     >
   > & { traceIds?: string[] }
 ): void {
@@ -781,6 +975,12 @@ function updateAttempt(
   }
   if (patch.escalationSummary) {
     attempt.escalationSummary = truncateText(patch.escalationSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.remediationSummary) {
+    attempt.remediationSummary = truncateText(patch.remediationSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.rePreviewSummary) {
+    attempt.rePreviewSummary = truncateText(patch.rePreviewSummary, MAX_SUMMARY_LENGTH);
   }
   if (patch.blockedReason) {
     attempt.blockedReason = truncateText(patch.blockedReason, MAX_SUMMARY_LENGTH);
@@ -858,6 +1058,12 @@ async function buildRuntimeErrorResponse(
     traceIds: input.traceIds
   });
   updateLatestPatchApplyResult(session, input.patchApplyResult ?? session.latestResult?.patchApplyResult ?? null);
+  const remediation = buildPatchRemediationSummary({
+    patchApplyResult: input.patchApplyResult ?? session.latestResult?.patchApplyResult ?? null,
+    patchPreview: session.latestResult?.patchPreview ?? null,
+    rePreviewResult: session.latestResult?.rePreviewResult ?? null
+  });
+  updateLatestRemediation(session, remediation);
   recordTimelineEvent(session, {
     type: "runtime_error",
     summary: input.reason,
@@ -904,8 +1110,30 @@ async function buildRuntimeErrorResponse(
   updateLatestEscalationDecision(session, escalationDecision);
   updateLatestTargetedRefinement(session, targetedRefinement);
   updateAttempt(session, input.attemptNumber, {
-    refinementInputSummary: targetedRefinement?.refinementInputSummary
+    refinementInputSummary: targetedRefinement?.refinementInputSummary,
+    remediationSummary: remediation?.summary
   });
+  if (remediation) {
+    recordTimelineEvent(session, {
+      type: "remediation_suggested",
+      summary: remediation.summary,
+      payload: {
+        unresolvedFiles: remediation.unresolvedFiles.length,
+        rePreviewAvailable: remediation.rePreviewAvailable
+      },
+      traceIds: input.traceIds,
+      attemptNumber: input.attemptNumber,
+      timestamp
+    });
+    if (session.latestResult?.executionTrace) {
+      session.latestResult.executionTrace.controlModelDecisions.push({
+        stage: "partial_conflict_remediation",
+        selectedWorkflow: workflow,
+        summary: remediation.summary,
+        rationale: remediation.remediationFiles.slice(0, 2).map((item) => item.suggestedNextStep)
+      });
+    }
+  }
   updateLatestRetryStrategy(session, chooseRetryStrategy({
     workflow,
     reasonKind: input.retryReasonKind ?? "insufficient_context"
@@ -1387,6 +1615,8 @@ export function recordPlanResult(
     plan: input.plan,
     patchPreview: input.patchPreview,
     patchApplyResult: input.patchApplyResult ?? null,
+    remediation: input.remediation ?? null,
+    rePreviewResult: input.rePreviewResult ?? null,
     verificationResult: input.verificationResult ?? null,
     browserVerificationResult: input.browserVerificationResult ?? null,
     unifiedVerification: initialUnifiedVerification,
@@ -1848,6 +2078,10 @@ export interface ResumeSessionInput {
   browserVerification?: BrowserVerificationInput;
 }
 
+export interface RecordRePreviewResultInput {
+  rePreviewResult: PatchRePreviewResult;
+}
+
 async function applyPatchPreviewSafely(input: {
   repoPath: string;
   patchPreview: PatchPreview;
@@ -1976,6 +2210,68 @@ async function applyPatchPreviewSafely(input: {
     attempted,
     results
   });
+}
+
+export function recordRePreviewResult(
+  sessionId: string,
+  input: RecordRePreviewResultInput
+): TaskSessionRecord {
+  ensureSessionStoreInitialized();
+  const session = sessions.get(sessionId);
+  if (!session) {
+    throw new Error(`Session not found: ${sessionId}`);
+  }
+  if (!session.latestResult) {
+    throw new Error(`Latest session result not found: ${sessionId}`);
+  }
+
+  const remediation = buildPatchRemediationSummary({
+    patchApplyResult: session.latestResult.patchApplyResult,
+    patchPreview: session.latestResult.patchPreview,
+    rePreviewResult: input.rePreviewResult
+  });
+
+  updateLatestRePreviewResult(session, input.rePreviewResult);
+  updateLatestRemediation(session, remediation);
+  session.latestResult.executionTrace?.controlModelDecisions.push({
+    stage: "repreview_generation",
+    selectedWorkflow: session.latestResult.workflowProfile.name,
+    summary: input.rePreviewResult.summary,
+    rationale: input.rePreviewResult.targetFilePaths.map((filePath) => compactPath(filePath))
+  });
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.rePreviewSummary = input.rePreviewResult.summary;
+    session.latestResult.contextTrace.remediationSummary = remediation?.summary ?? session.latestResult.contextTrace.remediationSummary ?? null;
+  }
+
+  const attempt = createAttempt(session, {
+    trigger: "repreview_unresolved",
+    reason: `Focused re-preview requested for ${input.rePreviewResult.targetFilePaths.length === 1 ? compactPath(input.rePreviewResult.targetFilePaths[0]!) : `${input.rePreviewResult.targetFilePaths.length} unresolved files`}.`,
+    traceIds: [input.rePreviewResult.traceId]
+  });
+  recordTimelineEvent(session, {
+    type: "repreview_generated",
+    summary: input.rePreviewResult.summary,
+    payload: {
+      fileCount: input.rePreviewResult.targetFilePaths.length,
+      files: input.rePreviewResult.targetFilePaths.map((filePath) => compactPath(filePath)).join(", ")
+    },
+    traceIds: [input.rePreviewResult.traceId],
+    attemptNumber: attempt.attemptNumber
+  });
+  updateAttempt(session, attempt.attemptNumber, {
+    status: "preview_only",
+    outcome: input.rePreviewResult.summary,
+    completedAt: nowIso(),
+    traceIds: [input.rePreviewResult.traceId],
+    remediationSummary: remediation?.summary,
+    rePreviewSummary: input.rePreviewResult.summary
+  });
+
+  session.updatedAt = nowIso();
+  syncLatestResultRecentHistory(session);
+  persistSessions("repreview-generated");
+  return session;
 }
 
 export async function resumeSession(
@@ -2180,6 +2476,12 @@ export async function resumeSession(
     traceId: approval.traceId
   });
   updateLatestPatchApplyResult(session, patchApplyResult);
+  const remediation = buildPatchRemediationSummary({
+    patchApplyResult,
+    patchPreview: patch,
+    rePreviewResult: session.latestResult?.rePreviewResult ?? null
+  });
+  updateLatestRemediation(session, remediation);
 
   if (patchApplyResult.filesApplied.length === 0) {
     return await buildRuntimeErrorResponse(session, {
@@ -2217,6 +2519,24 @@ export async function resumeSession(
     traceIds: [approval.traceId],
     attemptNumber: attempt.attemptNumber
   });
+  if (remediation) {
+    recordTimelineEvent(session, {
+      type: "remediation_suggested",
+      summary: remediation.summary,
+      payload: {
+        unresolvedFiles: remediation.unresolvedFiles.length,
+        rePreviewAvailable: remediation.rePreviewAvailable
+      },
+      traceIds: [approval.traceId],
+      attemptNumber: attempt.attemptNumber
+    });
+    session.latestResult?.executionTrace?.controlModelDecisions.push({
+      stage: "partial_conflict_remediation",
+      selectedWorkflow: workflowProfile.name,
+      summary: remediation.summary,
+      rationale: remediation.remediationFiles.slice(0, 2).map((item) => item.suggestedNextStep)
+    });
+  }
 
   let verificationResult: VerificationResult | null = null;
   let browserVerificationResult: BrowserVerificationResult | null = null;
@@ -2536,6 +2856,7 @@ export async function resumeSession(
     refinementSummary: refinementDecision.summary,
     refinementInputSummary: targetedRefinement?.refinementInputSummary,
     escalationSummary: escalationDecision.summary,
+    remediationSummary: remediation?.summary,
     blockedReason: escalationDecision.blocked ? escalationDecision.reason : undefined
   });
 
@@ -2545,6 +2866,8 @@ export async function resumeSession(
         workflowProfile,
         verificationPolicy,
         patchApplyResult,
+        remediation,
+        rePreviewResult: session.latestResult.rePreviewResult,
         verificationResult,
         browserVerificationResult,
         unifiedVerification,
@@ -2559,7 +2882,8 @@ export async function resumeSession(
               ...session.latestResult.contextTrace,
               refinementDecision,
               escalationDecision,
-              targetedRefinement
+              targetedRefinement,
+              remediationSummary: remediation?.summary ?? session.latestResult.contextTrace.remediationSummary ?? null
             }
           : null,
         toolGovernorAudit: session.governor.getAuditRecords(),

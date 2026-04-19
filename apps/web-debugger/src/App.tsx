@@ -4,6 +4,7 @@ import {
   getSessionAttempts,
   getSessionTimeline,
   listPendingApprovals,
+  rePreviewUnresolved,
   requestPlan,
   resumeSession
 } from "./api/client";
@@ -104,6 +105,20 @@ export default function App() {
     await refreshHistory();
   }
 
+  async function onRePreviewUnresolved() {
+    if (!sessionId) {
+      return;
+    }
+    const response = await rePreviewUnresolved(sessionId);
+    setResumeMessage(response.message);
+    if (response.latestResult) {
+      setResult(response.latestResult);
+    }
+    setTimeline(response.recentHistory?.timeline ?? []);
+    setAttempts(response.recentHistory?.attempts ?? []);
+    await refreshHistory();
+  }
+
   return (
     <div style={{ padding: 24, fontFamily: "sans-serif", maxWidth: 1000 }}>
       <h1>Synthex Debugger</h1>
@@ -142,6 +157,9 @@ export default function App() {
             <button type="button" onClick={refreshApprovals}>Refresh Approvals</button>
             <button type="button" onClick={refreshHistory}>Refresh History</button>
             <button type="button" onClick={onResume}>Resume Session</button>
+            {result?.rePreviewAvailable && (
+              <button type="button" onClick={onRePreviewUnresolved}>Re-preview Unresolved Files</button>
+            )}
           </div>
           {resumeMessage && <pre>{resumeMessage}</pre>}
         </section>
@@ -181,6 +199,8 @@ export default function App() {
                       <p><strong>Refinement:</strong> {attempt.refinementSummary ?? "none"}</p>
                       <p><strong>Refinement Input:</strong> {attempt.refinementInputSummary ?? "none"}</p>
                       <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
+                      <p><strong>Remediation:</strong> {attempt.remediationSummary ?? "none"}</p>
+                      <p><strong>Re-preview:</strong> {attempt.rePreviewSummary ?? "none"}</p>
                       {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
                       <p><strong>Started:</strong> {attempt.startedAt}</p>
                       <p><strong>Updated:</strong> {attempt.updatedAt}</p>
@@ -329,6 +349,44 @@ export default function App() {
                 </div>
               )
               : <p>No apply result recorded yet.</p>}
+          </section>
+
+          <section>
+            <h2>Remediation</h2>
+            {result.remediation
+              ? (
+                <div style={{ display: "grid", gap: 8 }}>
+                  <p><strong>Summary:</strong> {result.remediation.summary}</p>
+                  <p><strong>Applied Successfully:</strong> {result.remediation.filesApplied.join(", ") || "none"}</p>
+                  <p><strong>Still Needing Attention:</strong> {result.remediation.unresolvedFiles.join(", ") || "none"}</p>
+                  <p><strong>Focused Re-preview:</strong> {result.remediation.rePreviewAvailable ? "available" : "not available"}</p>
+                  <p><strong>Re-preview Reason:</strong> {result.remediation.rePreviewReason ?? "none"}</p>
+                  {result.remediation.remediationFiles.map((item: any, index: number) => (
+                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.filePath}</strong> · {item.conflictKind ?? "skipped"}</p>
+                      <p><strong>Reason:</strong> {item.refusalReason}</p>
+                      <p><strong>Explanation:</strong> {item.explanation}</p>
+                      <p><strong>Next Step:</strong> {item.suggestedNextStep}</p>
+                      <p><strong>Re-preview Allowed:</strong> {item.rePreviewAllowed ? "yes" : "no"}</p>
+                      {item.evidenceSummary && <p><strong>Evidence:</strong> {item.evidenceSummary}</p>}
+                    </div>
+                  ))}
+                </div>
+              )
+              : <p>No remediation guidance recorded.</p>}
+          </section>
+
+          <section>
+            <h2>Focused Re-preview</h2>
+            {result.rePreviewResult
+              ? (
+                <div style={{ display: "grid", gap: 8 }}>
+                  <p><strong>Summary:</strong> {result.rePreviewResult.summary}</p>
+                  <p><strong>Targets:</strong> {result.rePreviewResult.targetFilePaths.join(", ") || "none"}</p>
+                  <pre>{JSON.stringify(result.rePreviewResult.patchPreview, null, 2)}</pre>
+                </div>
+              )
+              : <p>No focused re-preview recorded yet.</p>}
           </section>
 
           <section>

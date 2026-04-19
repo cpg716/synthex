@@ -64,3 +64,31 @@ export interface PatchApplyResult {
   traceId: string;
   source: "patch-apply-v1";
 }
+
+export interface PatchRemediationFile {
+  filePath: string;
+  conflictKind: PatchApplyConflictKind | null;
+  refusalReason: string;
+  explanation: string;
+  suggestedNextStep: string;
+  rePreviewAllowed: boolean;
+  evidenceSummary?: string;
+}
+
+export interface PatchRemediationSummary {
+  filesApplied: string[];
+  unresolvedFiles: string[];
+  summary: string;
+  remediationFiles: PatchRemediationFile[];
+  rePreviewAvailable: boolean;
+  rePreviewReason: string | null;
+  source: "patch-remediation-v1";
+}
+
+export interface PatchRePreviewResult {
+  targetFilePaths: string[];
+  patchPreview: PatchPreview;
+  summary: string;
+  traceId: string;
+  source: "patch-repreview-v1";
+}
