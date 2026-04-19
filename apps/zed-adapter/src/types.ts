@@ -11,6 +11,66 @@ export interface BrowserVerificationInput {
   maxContentChars?: number;
 }
 
+export type WorkflowKind =
+  | "bugfix"
+  | "refactor"
+  | "feature"
+  | "investigation"
+  | "test_fix"
+  | "review";
+
+export interface WorkflowProfileShape {
+  name: WorkflowKind;
+  autonomyLevel: "conservative" | "balanced";
+  applyMode: "preview_only" | "approval_gated";
+  executionBudget: {
+    maxSteps: 1 | 2;
+    allowGrep: boolean;
+    allowExtraFileRead: boolean;
+  };
+  verificationDefaults: {
+    terminal: "required" | "optional" | "skipped";
+    browser: "required" | "optional" | "skipped";
+  };
+  reasons: string[];
+}
+
+export interface VerificationPolicyShape {
+  workflow: WorkflowKind;
+  terminal: "required" | "optional" | "skipped";
+  browser: "required" | "optional" | "skipped";
+  applyMode: "preview_only" | "approval_gated";
+  autonomyLevel: "conservative" | "balanced";
+  reasons: string[];
+}
+
+export interface UnifiedVerificationShape {
+  overallStatus: "pass" | "fail" | "partial" | "not_run";
+  verificationDecision: "verified" | "failed" | "incomplete" | "not_run";
+  policyDecision: VerificationPolicyShape;
+  terminal: {
+    ran: boolean;
+    requirement: "required" | "optional" | "skipped";
+    status: "pass" | "fail" | "not_run" | "skipped";
+    summary: string;
+    traceId: string | null;
+    source: "terminal" | "browser";
+  } | null;
+  browser: {
+    ran: boolean;
+    requirement: "required" | "optional" | "skipped";
+    status: "pass" | "fail" | "not_run" | "skipped";
+    summary: string;
+    traceId: string | null;
+    source: "terminal" | "browser";
+  } | null;
+  reasons: string[];
+  summary: string;
+  traceIds: string[];
+  sourceReferences: string[];
+  source: "verification-policy-v1";
+}
+
 export interface TaskPlanShape {
   summary: string;
   assumptions: string[];
@@ -113,6 +173,9 @@ export interface PendingApprovalShape {
 export interface AgentPlanResponse {
   sessionId: string;
   sessionStatus: string;
+  workflowProfile: WorkflowProfileShape;
+  verificationPolicy: VerificationPolicyShape;
+  unifiedVerification: UnifiedVerificationShape;
   classification?: unknown;
   promptShape?: unknown;
   plan: TaskPlanShape;
@@ -136,6 +199,8 @@ export interface AgentResumeResponse {
   status: string;
   applied: boolean;
   message: string;
+  workflowProfile: WorkflowProfileShape | null;
+  unifiedVerification: UnifiedVerificationShape;
   verificationResult: TerminalVerificationShape | null;
   browserVerificationResult: BrowserVerificationShape | null;
   pendingApprovals: PendingApprovalShape[];
@@ -145,6 +210,8 @@ export interface AgentResumeResponse {
 export interface AgentLatestSessionResponse {
   sessionId: string;
   status: string;
+  workflowProfile?: WorkflowProfileShape | null;
+  unifiedVerification?: UnifiedVerificationShape | null;
   latestResult: AgentResumeResponse["latestResult"];
   pendingApprovals: PendingApprovalShape[];
 }
@@ -152,6 +219,7 @@ export interface AgentLatestSessionResponse {
 export interface ZedTaskRequest {
   sessionId?: string;
   task: string;
+  workflowProfile?: WorkflowKind;
   editorContext: ZedEditorContext;
   verificationCommand?: string;
   browserVerification?: BrowserVerificationInput;
@@ -160,6 +228,9 @@ export interface ZedTaskRequest {
 export interface ZedSessionStartResult {
   sessionId: string;
   sessionStatus: string;
+  workflowProfile: WorkflowProfileShape;
+  verificationPolicy: VerificationPolicyShape;
+  unifiedVerification: UnifiedVerificationShape;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   executionTrace: ExecutionTraceShape | null;
@@ -175,6 +246,8 @@ export interface ZedResumeResult {
   status: string;
   applied: boolean;
   message: string;
+  workflowProfile: WorkflowProfileShape | null;
+  unifiedVerification: UnifiedVerificationShape;
   pendingApprovals: PendingApprovalShape[];
   terminalVerification: TerminalVerificationShape | null;
   browserVerification: BrowserVerificationShape | null;

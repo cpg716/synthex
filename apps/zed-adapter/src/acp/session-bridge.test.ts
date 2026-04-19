@@ -17,6 +17,41 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
       return {
         sessionId: "sess-ctx",
         sessionStatus: "awaiting_approval",
+        workflowProfile: {
+          name: "refactor",
+          autonomyLevel: "balanced",
+          applyMode: "approval_gated",
+          executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+          verificationDefaults: { terminal: "required", browser: "optional" },
+          reasons: ["test"]
+        },
+        verificationPolicy: {
+          workflow: "refactor",
+          terminal: "required",
+          browser: "optional",
+          applyMode: "approval_gated",
+          autonomyLevel: "balanced",
+          reasons: ["test"]
+        },
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "refactor",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["test"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["test"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:refactor"],
+          source: "verification-policy-v1"
+        },
         classification: {},
         promptShape: {},
         plan: {
@@ -48,6 +83,26 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
         status: "applied",
         applied: true,
         message: "done",
+        workflowProfile: null,
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "refactor",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["test"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["test"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:refactor"],
+          source: "verification-policy-v1"
+        },
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],
@@ -85,6 +140,41 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
       return {
         sessionId: "sess-flow",
         sessionStatus: "awaiting_approval",
+        workflowProfile: {
+          name: "bugfix",
+          autonomyLevel: "balanced",
+          applyMode: "approval_gated",
+          executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+          verificationDefaults: { terminal: "required", browser: "optional" },
+          reasons: ["test"]
+        },
+        verificationPolicy: {
+          workflow: "bugfix",
+          terminal: "required",
+          browser: "optional",
+          applyMode: "approval_gated",
+          autonomyLevel: "balanced",
+          reasons: ["test"]
+        },
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "bugfix",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["test"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["test"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:bugfix"],
+          source: "verification-policy-v1"
+        },
         classification: {},
         promptShape: {},
         plan: {
@@ -119,6 +209,26 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
         status: "applied",
         applied: true,
         message: "ok",
+        workflowProfile: null,
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "bugfix",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["test"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["test"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:bugfix"],
+          source: "verification-policy-v1"
+        },
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],

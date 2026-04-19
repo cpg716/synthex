@@ -1,6 +1,62 @@
 export interface PlanResponse {
   sessionId?: string;
   sessionStatus?: string;
+  workflowProfile?: {
+    name: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+    autonomyLevel: "conservative" | "balanced";
+    applyMode: "preview_only" | "approval_gated";
+    executionBudget: {
+      maxSteps: 1 | 2;
+      allowGrep: boolean;
+      allowExtraFileRead: boolean;
+    };
+    verificationDefaults: {
+      terminal: "required" | "optional" | "skipped";
+      browser: "required" | "optional" | "skipped";
+    };
+    reasons: string[];
+  };
+  verificationPolicy?: {
+    workflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+    terminal: "required" | "optional" | "skipped";
+    browser: "required" | "optional" | "skipped";
+    applyMode: "preview_only" | "approval_gated";
+    autonomyLevel: "conservative" | "balanced";
+    reasons: string[];
+  };
+  unifiedVerification?: {
+    overallStatus: "pass" | "fail" | "partial" | "not_run";
+    verificationDecision: "verified" | "failed" | "incomplete" | "not_run";
+    policyDecision: {
+      workflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+      terminal: "required" | "optional" | "skipped";
+      browser: "required" | "optional" | "skipped";
+      applyMode: "preview_only" | "approval_gated";
+      autonomyLevel: "conservative" | "balanced";
+      reasons: string[];
+    };
+    terminal: {
+      ran: boolean;
+      requirement: "required" | "optional" | "skipped";
+      status: "pass" | "fail" | "not_run" | "skipped";
+      summary: string;
+      traceId: string | null;
+      source: "terminal" | "browser";
+    } | null;
+    browser: {
+      ran: boolean;
+      requirement: "required" | "optional" | "skipped";
+      status: "pass" | "fail" | "not_run" | "skipped";
+      summary: string;
+      traceId: string | null;
+      source: "terminal" | "browser";
+    } | null;
+    reasons: string[];
+    summary: string;
+    traceIds: string[];
+    sourceReferences: string[];
+    source: "verification-policy-v1";
+  } | null;
   classification?: {
     workflow: string;
     confidence: number;
@@ -117,6 +173,7 @@ export async function requestPlan(input: {
   sessionId?: string;
   repoPath: string;
   task: string;
+  workflowProfile?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
   entryFile?: string;
   verificationCommand?: string;
   browserVerification?: {
@@ -195,6 +252,8 @@ export async function resumeSession(
   status: string;
   applied: boolean;
   message: string;
+  workflowProfile: PlanResponse["workflowProfile"];
+  unifiedVerification: PlanResponse["unifiedVerification"];
   verificationResult: PlanResponse["verificationResult"];
   browserVerificationResult: PlanResponse["browserVerificationResult"];
   pendingApprovals: Array<{ id: string }>;
@@ -215,6 +274,8 @@ export async function resumeSession(
     status: string;
     applied: boolean;
     message: string;
+    workflowProfile: PlanResponse["workflowProfile"];
+    unifiedVerification: PlanResponse["unifiedVerification"];
     verificationResult: PlanResponse["verificationResult"];
     browserVerificationResult: PlanResponse["browserVerificationResult"];
     pendingApprovals: Array<{ id: string }>;

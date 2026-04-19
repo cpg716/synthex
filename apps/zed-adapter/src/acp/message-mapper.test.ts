@@ -6,6 +6,41 @@ import type { AgentPlanResponse, AgentResumeResponse } from "../types.js";
 const planResponse: AgentPlanResponse = {
   sessionId: "sess-1",
   sessionStatus: "awaiting_approval",
+  workflowProfile: {
+    name: "bugfix",
+    autonomyLevel: "balanced",
+    applyMode: "approval_gated",
+    executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+    verificationDefaults: { terminal: "required", browser: "optional" },
+    reasons: ["test"]
+  },
+  verificationPolicy: {
+    workflow: "bugfix",
+    terminal: "required",
+    browser: "optional",
+    applyMode: "approval_gated",
+    autonomyLevel: "balanced",
+    reasons: ["test"]
+  },
+  unifiedVerification: {
+    overallStatus: "not_run",
+    verificationDecision: "not_run",
+    policyDecision: {
+      workflow: "bugfix",
+      terminal: "required",
+      browser: "optional",
+      applyMode: "approval_gated",
+      autonomyLevel: "balanced",
+      reasons: ["test"]
+    },
+    terminal: null,
+    browser: null,
+    reasons: ["test"],
+    summary: "Verification not run.",
+    traceIds: [],
+    sourceReferences: ["workflow:bugfix"],
+    source: "verification-policy-v1"
+  },
   classification: {},
   promptShape: {},
   plan: {
@@ -29,6 +64,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   const mapped = mapPlanResponseToZed(planResponse);
   assert.equal(mapped.sessionId, "sess-1");
   assert.equal(mapped.sessionStatus, "awaiting_approval");
+  assert.equal(mapped.workflowProfile.name, "bugfix");
   assert.deepEqual(mapped.plan.steps, ["a"]);
 });
 
@@ -38,11 +74,16 @@ test("mapResumeResponseToZed maps latest result fields", () => {
     status: "applied",
     applied: true,
     message: "ok",
+    workflowProfile: planResponse.workflowProfile,
+    unifiedVerification: planResponse.unifiedVerification,
     verificationResult: null,
     browserVerificationResult: null,
     pendingApprovals: [],
     latestResult: {
       classification: {},
+      workflowProfile: planResponse.workflowProfile,
+      verificationPolicy: planResponse.verificationPolicy,
+      unifiedVerification: planResponse.unifiedVerification,
       promptShape: {},
       plan: planResponse.plan,
       patchPreview: null,
@@ -56,5 +97,6 @@ test("mapResumeResponseToZed maps latest result fields", () => {
 
   const mapped = mapResumeResponseToZed(resumeResponse);
   assert.equal(mapped.applied, true);
+  assert.equal(mapped.unifiedVerification.overallStatus, "not_run");
   assert.equal(mapped.latest?.plan.summary, "s");
 });

@@ -47,6 +47,11 @@ Each phase must:
 - Manual testing per phase
 - Add automated tests later
 
+### Verification Policy
+
+- Verification behavior is now profile-driven (`investigation`, `bugfix`, `refactor`, `feature`, `test_fix`, `review`).
+- Use unified verification output (`unifiedVerification`) as the primary status signal; raw terminal/browser results remain available for debugging.
+
 ## Integration Order
 
 1. Local agent works standalone

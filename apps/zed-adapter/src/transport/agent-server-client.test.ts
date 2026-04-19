@@ -15,6 +15,41 @@ test("AgentServerClient maps task plan request payload", async () => {
       json: async () => ({
         sessionId: "sess-1",
         sessionStatus: "active",
+        workflowProfile: {
+          name: "bugfix",
+          autonomyLevel: "balanced",
+          applyMode: "approval_gated",
+          executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+          verificationDefaults: { terminal: "required", browser: "optional" },
+          reasons: ["test"]
+        },
+        verificationPolicy: {
+          workflow: "bugfix",
+          terminal: "required",
+          browser: "optional",
+          applyMode: "approval_gated",
+          autonomyLevel: "balanced",
+          reasons: ["test"]
+        },
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "bugfix",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["test"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["test"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:bugfix"],
+          source: "verification-policy-v1"
+        },
         plan: {
           summary: "s",
           assumptions: [],

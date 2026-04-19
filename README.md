@@ -94,6 +94,18 @@ Durable session state (agent-server):
   - `GET /sessions/:sessionId/result`
   - `GET /sessions/latest?repoPath=...`
 
+Unified verification + workflow profiles:
+
+- `tasks/plan` now returns:
+  - `workflowProfile`
+  - `verificationPolicy`
+  - `unifiedVerification`
+- `sessions/:sessionId/resume` now returns:
+  - `workflowProfile`
+  - `unifiedVerification`
+- Workflow profiles:
+  - `investigation`, `bugfix`, `refactor`, `feature`, `test_fix`, `review`
+
 What remains before full editor-native UX:
 
 - direct wiring to real Zed ACP host framing/launch contract

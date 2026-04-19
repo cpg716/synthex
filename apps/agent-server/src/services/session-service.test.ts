@@ -24,6 +24,12 @@ const plan: TaskPlan = {
   confidence: 0.7
 };
 
+const classification = {
+  workflow: "bugfix" as const,
+  confidence: 0.8,
+  rationale: "test"
+};
+
 function patch(filePath: string, beforeSnippet: string, afterSnippet: string): PatchPreview {
   return {
     filePath,
@@ -53,7 +59,7 @@ test("session transitions: pending -> approved -> applied", async () => {
   });
 
   const recorded = recordPlanResult(session.id, {
-    classification: {},
+    classification,
     promptShape: {},
     plan,
     patchPreview: patch(entryFile, "const x = 1;\n", "const x = 2;\n"),
@@ -105,7 +111,7 @@ test("denied approval blocks resume apply", async () => {
   });
 
   recordPlanResult(session.id, {
-    classification: {},
+    classification,
     promptShape: {},
     plan,
     patchPreview: patch(entryFile, "const y = 1;\n", "const y = 2;\n"),
@@ -147,7 +153,7 @@ test("approved apply can run bounded browser verification", async () => {
   });
 
   recordPlanResult(session.id, {
-    classification: {},
+    classification,
     promptShape: {},
     plan,
     patchPreview: patch(entryFile, "const b = 1;\n", "const b = 2;\n"),
@@ -214,7 +220,7 @@ test("session store supports persistence write/read cycle", async () => {
     entryFile
   });
   recordPlanResult(session.id, {
-    classification: {},
+    classification,
     promptShape: {},
     plan,
     patchPreview: patch(entryFile, "const s = 1;\n", "const s = 2;\n"),
@@ -245,4 +251,52 @@ test("session store supports persistence write/read cycle", async () => {
   assert.ok(recovered);
   assert.equal(recovered?.latestResult?.plan.summary, "summary");
   assert.equal(recovered?.pendingApprovals.length, 1);
+});
+
+test("investigation workflow remains preview-only and does not create pending approval", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-preview-only-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const v = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "Investigate behavior",
+    workflowProfile: "investigation",
+    entryFile
+  });
+
+  const recorded = recordPlanResult(session.id, {
+    classification: {
+      workflow: "investigation",
+      confidence: 0.7,
+      rationale: "investigation"
+    },
+    workflowProfileOverride: "investigation",
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const v = 1;\n", "const v = 2;\n"),
+    executionTrace: {
+      traceId: "trace-preview-only",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  assert.equal(recorded.createdApproval, null);
+  assert.equal(listPendingApprovals(session.id).length, 0);
+  assert.equal(recorded.session.latestResult?.workflowProfile.name, "investigation");
+  assert.equal(recorded.session.latestResult?.unifiedVerification.overallStatus, "not_run");
 });

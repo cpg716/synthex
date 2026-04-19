@@ -8,6 +8,7 @@ Zed is used as the editor shell through ACP / external-agent integration before 
 - The adapter supports:
   - session creation/continuation
   - task planning requests with editor context handoff
+  - optional workflow profile handoff (`investigation|bugfix|refactor|feature|test_fix|review`)
   - pending approval listing
   - approve/deny/cancel decisions
   - session resume
@@ -28,6 +29,13 @@ The adapter now includes a real ACP runtime transport layer:
    - `resume_session`
    - `get_latest_session_result`
 5. Runtime returns mapped response payload and caches latest per-session result.
+
+Mapped result payload now includes:
+
+- `workflowProfile`
+- `verificationPolicy`
+- `unifiedVerification`
+- plus raw terminal/browser verification details for inspectability
 
 ## Concrete ACP I/O Boundary (Current Milestone)
 
@@ -233,3 +241,17 @@ Cleanup/reset workflow (local development):
 1. Stop `agent-server`.
 2. Remove the state file (`~/.local-cursor/agent-server/sessions.v1.json`) or custom path file.
 3. Restart `agent-server`.
+
+## Unified Verification + Workflow Profiles (Current Milestone)
+
+`agent-server` now applies a bounded workflow/policy layer before and after apply:
+
+- workflow profile controls execution budget + preview/apply mode
+- verification policy decides terminal/browser required/optional/skipped
+- terminal + browser outputs are aggregated into one `unifiedVerification` block:
+  - `overallStatus`: `pass | fail | partial | not_run`
+  - `verificationDecision`
+  - policy decision/reasons
+  - compact summary + trace/source references
+
+Adapter mapping preserves this block for ACP consumers and local Zed-facing flows.

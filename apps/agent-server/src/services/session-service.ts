@@ -11,16 +11,26 @@ import path from "node:path";
 import type {
   BrowserVerificationInput,
   BrowserVerificationResult,
+  ControlModelTaskClassification,
   ContextTrace,
   ExecutionTrace,
   PatchPreview,
   TaskPlan,
   ToolGovernorDecisionTrace,
-  VerificationResult
+  VerificationPolicyDecision,
+  UnifiedVerificationResult,
+  VerificationResult,
+  WorkflowKind,
+  WorkflowProfile
 } from "@local-cursor/shared";
 import { ToolGovernor } from "@local-cursor/tool-governor";
 import { runBrowserVerification, runVerificationCommand } from "@local-cursor/tools";
 import { z } from "zod";
+import {
+  resolveVerificationPolicy,
+  resolveWorkflowProfile
+} from "./workflow-policy.js";
+import { buildUnifiedVerificationResult } from "./verification-policy.js";
 
 export type SessionStatus = "active" | "awaiting_approval" | "ready_to_resume" | "applied" | "denied" | "failed";
 export type ApprovalDecision = "approve" | "deny" | "cancel";
@@ -39,12 +49,15 @@ export interface PendingApproval {
 }
 
 export interface SessionResultSnapshot {
-  classification: unknown;
+  classification: ControlModelTaskClassification;
+  workflowProfile: WorkflowProfile;
+  verificationPolicy: VerificationPolicyDecision;
   promptShape: unknown;
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
+  unifiedVerification: UnifiedVerificationResult;
   executionTrace: ExecutionTrace | null;
   contextTrace: ContextTrace | null;
   toolGovernorAudit: unknown[];
@@ -54,6 +67,7 @@ export interface TaskSessionRecord {
   id: string;
   repoPath: string;
   task: string;
+  selectedWorkflowProfile?: WorkflowKind;
   entryFile?: string;
   defaultVerificationCommand?: string;
   defaultBrowserVerification?: BrowserVerificationInput;
@@ -69,13 +83,15 @@ export interface PlanSessionInput {
   sessionId?: string;
   repoPath: string;
   task: string;
+  workflowProfile?: WorkflowKind;
   entryFile?: string;
   verificationCommand?: string;
   browserVerification?: BrowserVerificationInput;
 }
 
 export interface PlanResultInput {
-  classification: unknown;
+  classification: ControlModelTaskClassification;
+  workflowProfileOverride?: WorkflowKind;
   promptShape: unknown;
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
@@ -126,12 +142,72 @@ const pendingApprovalSchema = z.object({
 });
 
 const sessionResultSnapshotSchema = z.object({
-  classification: z.unknown(),
+  classification: z.object({
+    workflow: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]),
+    confidence: z.number(),
+    rationale: z.string()
+  }),
+  workflowProfile: z.object({
+    name: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]),
+    autonomyLevel: z.enum(["conservative", "balanced"]),
+    applyMode: z.enum(["preview_only", "approval_gated"]),
+    executionBudget: z.object({
+      maxSteps: z.union([z.literal(1), z.literal(2)]),
+      allowGrep: z.boolean(),
+      allowExtraFileRead: z.boolean()
+    }),
+    verificationDefaults: z.object({
+      terminal: z.enum(["required", "optional", "skipped"]),
+      browser: z.enum(["required", "optional", "skipped"])
+    }),
+    reasons: z.array(z.string())
+  }).optional(),
+  verificationPolicy: z.object({
+    workflow: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]),
+    terminal: z.enum(["required", "optional", "skipped"]),
+    browser: z.enum(["required", "optional", "skipped"]),
+    applyMode: z.enum(["preview_only", "approval_gated"]),
+    autonomyLevel: z.enum(["conservative", "balanced"]),
+    reasons: z.array(z.string())
+  }).optional(),
   promptShape: z.unknown(),
   plan: taskPlanSchema,
   patchPreview: patchPreviewSchema.nullable(),
   verificationResult: z.unknown().nullable(),
   browserVerificationResult: z.unknown().nullable(),
+  unifiedVerification: z.object({
+    overallStatus: z.enum(["pass", "fail", "partial", "not_run"]),
+    verificationDecision: z.enum(["verified", "failed", "incomplete", "not_run"]),
+    policyDecision: z.object({
+      workflow: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]),
+      terminal: z.enum(["required", "optional", "skipped"]),
+      browser: z.enum(["required", "optional", "skipped"]),
+      applyMode: z.enum(["preview_only", "approval_gated"]),
+      autonomyLevel: z.enum(["conservative", "balanced"]),
+      reasons: z.array(z.string())
+    }),
+    terminal: z.object({
+      ran: z.boolean(),
+      requirement: z.enum(["required", "optional", "skipped"]),
+      status: z.enum(["pass", "fail", "not_run", "skipped"]),
+      summary: z.string(),
+      traceId: z.string().nullable(),
+      source: z.enum(["terminal", "browser"])
+    }).nullable(),
+    browser: z.object({
+      ran: z.boolean(),
+      requirement: z.enum(["required", "optional", "skipped"]),
+      status: z.enum(["pass", "fail", "not_run", "skipped"]),
+      summary: z.string(),
+      traceId: z.string().nullable(),
+      source: z.enum(["terminal", "browser"])
+    }).nullable(),
+    reasons: z.array(z.string()),
+    summary: z.string(),
+    traceIds: z.array(z.string()),
+    sourceReferences: z.array(z.string()),
+    source: z.literal("verification-policy-v1")
+  }).optional(),
   executionTrace: z.unknown().nullable(),
   contextTrace: z.unknown().nullable(),
   toolGovernorAudit: z.array(z.unknown())
@@ -141,6 +217,7 @@ const persistedSessionSchema = z.object({
   id: z.string(),
   repoPath: z.string(),
   task: z.string(),
+  selectedWorkflowProfile: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]).optional(),
   entryFile: z.string().optional(),
   defaultVerificationCommand: z.string().optional(),
   defaultBrowserVerification: z.object({
@@ -199,6 +276,7 @@ function snapshotSession(session: TaskSessionRecord): PersistedTaskSessionRecord
     id: session.id,
     repoPath: session.repoPath,
     task: session.task,
+    selectedWorkflowProfile: session.selectedWorkflowProfile,
     entryFile: session.entryFile,
     defaultVerificationCommand: session.defaultVerificationCommand,
     defaultBrowserVerification: session.defaultBrowserVerification,
@@ -218,11 +296,29 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
   if (hasApprovedWrite) {
     governor.rememberApproval(input.id, "write_file");
   }
+  const classification = (input.latestResult?.classification ?? {
+    workflow: input.selectedWorkflowProfile ?? "investigation",
+    confidence: 0.5,
+    rationale: "Recovered legacy snapshot without explicit classification."
+  }) as ControlModelTaskClassification;
+  const recoveredProfile = input.latestResult?.workflowProfile ?? resolveWorkflowProfile({ classification });
+  const recoveredPolicy = input.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+    profile: recoveredProfile,
+    task: input.task,
+    verificationCommand: input.defaultVerificationCommand,
+    browserVerification: input.defaultBrowserVerification
+  });
+  const recoveredUnified = input.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+    policyDecision: recoveredPolicy,
+    terminalVerification: input.latestResult?.verificationResult ?? null,
+    browserVerification: input.latestResult?.browserVerificationResult ?? null
+  });
 
   return {
     id: input.id,
     repoPath: input.repoPath,
     task: input.task,
+    selectedWorkflowProfile: input.selectedWorkflowProfile,
     entryFile: input.entryFile,
     defaultVerificationCommand: input.defaultVerificationCommand,
     defaultBrowserVerification: input.defaultBrowserVerification,
@@ -230,7 +326,15 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
     pendingApprovals: input.pendingApprovals,
-    latestResult: input.latestResult as SessionResultSnapshot | null,
+    latestResult: input.latestResult
+      ? {
+          ...input.latestResult,
+          classification,
+          workflowProfile: recoveredProfile,
+          verificationPolicy: recoveredPolicy,
+          unifiedVerification: recoveredUnified
+        } as SessionResultSnapshot
+      : null,
     governor
   };
 }
@@ -344,6 +448,7 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
     if (existing) {
       existing.task = input.task;
       existing.repoPath = input.repoPath;
+      existing.selectedWorkflowProfile = input.workflowProfile;
       existing.entryFile = input.entryFile;
       existing.defaultVerificationCommand = input.verificationCommand;
       existing.defaultBrowserVerification = input.browserVerification;
@@ -358,6 +463,7 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
     id,
     repoPath: input.repoPath,
     task: input.task,
+    selectedWorkflowProfile: input.workflowProfile,
     entryFile: input.entryFile,
     defaultVerificationCommand: input.verificationCommand,
     defaultBrowserVerification: input.browserVerification,
@@ -425,6 +531,29 @@ export function listPendingApprovals(sessionId: string): PendingApproval[] {
   return session.pendingApprovals.filter((approval) => approval.status === "pending");
 }
 
+function resolveSessionPolicy(session: TaskSessionRecord, input: {
+  classification: ControlModelTaskClassification;
+  workflowProfileOverride?: WorkflowKind;
+  verificationCommand?: string;
+  browserVerification?: BrowserVerificationInput;
+}): {
+  workflowProfile: WorkflowProfile;
+  verificationPolicy: VerificationPolicyDecision;
+} {
+  const workflowProfile = resolveWorkflowProfile({
+    classification: input.classification,
+    workflowOverride: input.workflowProfileOverride ?? session.selectedWorkflowProfile
+  });
+  const verificationPolicy = resolveVerificationPolicy({
+    profile: workflowProfile,
+    task: session.task,
+    verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+    browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+  });
+
+  return { workflowProfile, verificationPolicy };
+}
+
 export function recordPlanResult(
   sessionId: string,
   input: PlanResultInput
@@ -435,13 +564,27 @@ export function recordPlanResult(
     throw new Error(`Session not found: ${sessionId}`);
   }
 
+  const { workflowProfile, verificationPolicy } = resolveSessionPolicy(session, {
+    classification: input.classification,
+    workflowProfileOverride: input.workflowProfileOverride
+  });
+  session.selectedWorkflowProfile = workflowProfile.name;
+  const initialUnifiedVerification = buildUnifiedVerificationResult({
+    policyDecision: verificationPolicy,
+    terminalVerification: input.verificationResult ?? null,
+    browserVerification: input.browserVerificationResult ?? null
+  });
+
   session.latestResult = {
     classification: input.classification,
+    workflowProfile,
+    verificationPolicy,
     promptShape: input.promptShape,
     plan: input.plan,
     patchPreview: input.patchPreview,
     verificationResult: input.verificationResult ?? null,
     browserVerificationResult: input.browserVerificationResult ?? null,
+    unifiedVerification: initialUnifiedVerification,
     executionTrace: input.executionTrace,
     contextTrace: input.contextTrace,
     toolGovernorAudit: input.toolGovernorAudit
@@ -454,6 +597,33 @@ export function recordPlanResult(
         existing.status = "cancelled";
         existing.decidedAt = nowIso();
       }
+    }
+
+    if (workflowProfile.applyMode === "preview_only") {
+      session.status = "active";
+      input.executionTrace?.toolDecisions.push({
+        traceId: input.executionTrace?.traceId ?? `trace-${Date.now()}`,
+        action: "write_file",
+        risk: "risky",
+        result: "cancelled",
+        reason: `Workflow ${workflowProfile.name} is preview-only; apply is disabled.`
+      });
+      session.latestResult = session.latestResult
+        ? {
+            ...session.latestResult,
+            unifiedVerification: {
+              ...session.latestResult.unifiedVerification,
+              reasons: [
+                ...session.latestResult.unifiedVerification.reasons,
+                `Preview-only workflow (${workflowProfile.name}) skipped apply and post-apply verification.`
+              ],
+              summary: `${session.latestResult.unifiedVerification.summary} Preview-only workflow kept this run in inspect mode.`
+            }
+          }
+        : null;
+      session.updatedAt = nowIso();
+      persistSessions("record-plan-result-preview-only");
+      return { session, createdApproval };
     }
 
     const decision = session.governor.evaluateAction({
@@ -569,6 +739,7 @@ export async function resumeSession(
   message: string;
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
+  unifiedVerification: UnifiedVerificationResult;
 }> {
   ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
@@ -578,13 +749,30 @@ export async function resumeSession(
 
   const approval = session.pendingApprovals.find((item) => item.status === "approved");
   if (!approval) {
+    const existingUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+      policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+        profile: resolveWorkflowProfile({
+          classification: session.latestResult?.classification ?? {
+            workflow: session.selectedWorkflowProfile ?? "investigation",
+            confidence: 0.5,
+            rationale: "Fallback classification."
+          }
+        }),
+        task: session.task,
+        verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+        browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+      }),
+      terminalVerification: session.latestResult?.verificationResult ?? null,
+      browserVerification: session.latestResult?.browserVerificationResult ?? null
+    });
     persistSessions("resume-no-approved-action");
     return {
       session,
       applied: false,
       message: "No approved pending action to resume.",
       verificationResult: null,
-      browserVerificationResult: null
+      browserVerificationResult: null,
+      unifiedVerification: existingUnifiedVerification
     };
   }
 
@@ -610,13 +798,30 @@ export async function resumeSession(
     : null;
 
   if (decision.result !== "auto-approved") {
+    const blockedUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+      policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+        profile: resolveWorkflowProfile({
+          classification: session.latestResult?.classification ?? {
+            workflow: session.selectedWorkflowProfile ?? "investigation",
+            confidence: 0.5,
+            rationale: "Fallback classification."
+          }
+        }),
+        task: session.task,
+        verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+        browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+      }),
+      terminalVerification: session.latestResult?.verificationResult ?? null,
+      browserVerification: session.latestResult?.browserVerificationResult ?? null
+    });
     persistSessions("resume-policy-blocked");
     return {
       session,
       applied: false,
       message: "Action is not approved by policy.",
       verificationResult: null,
-      browserVerificationResult: null
+      browserVerificationResult: null,
+      unifiedVerification: blockedUnifiedVerification
     };
   }
 
@@ -630,7 +835,23 @@ export async function resumeSession(
       applied: false,
       message: "Target file path is outside repo boundary.",
       verificationResult: null,
-      browserVerificationResult: null
+      browserVerificationResult: null,
+      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+          profile: resolveWorkflowProfile({
+            classification: session.latestResult?.classification ?? {
+              workflow: session.selectedWorkflowProfile ?? "investigation",
+              confidence: 0.5,
+              rationale: "Fallback classification."
+            }
+          }),
+          task: session.task,
+          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+        }),
+        terminalVerification: null,
+        browserVerification: null
+      })
     };
   }
 
@@ -645,7 +866,23 @@ export async function resumeSession(
       applied: false,
       message: "Patch preview beforeSnippet is invalid for apply.",
       verificationResult: null,
-      browserVerificationResult: null
+      browserVerificationResult: null,
+      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+          profile: resolveWorkflowProfile({
+            classification: session.latestResult?.classification ?? {
+              workflow: session.selectedWorkflowProfile ?? "investigation",
+              confidence: 0.5,
+              rationale: "Fallback classification."
+            }
+          }),
+          task: session.task,
+          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+        }),
+        terminalVerification: null,
+        browserVerification: null
+      })
     };
   }
 
@@ -661,7 +898,23 @@ export async function resumeSession(
       applied: false,
       message: "Safe apply failed: beforeSnippet must match exactly once.",
       verificationResult: null,
-      browserVerificationResult: null
+      browserVerificationResult: null,
+      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+          profile: resolveWorkflowProfile({
+            classification: session.latestResult?.classification ?? {
+              workflow: session.selectedWorkflowProfile ?? "investigation",
+              confidence: 0.5,
+              rationale: "Fallback classification."
+            }
+          }),
+          task: session.task,
+          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
+          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
+        }),
+        terminalVerification: null,
+        browserVerification: null
+      })
     };
   }
 
@@ -689,11 +942,21 @@ export async function resumeSession(
     process.env.DEFAULT_VERIFICATION_COMMAND?.trim() ||
     "";
   const browserVerification = input.browserVerification ?? session.defaultBrowserVerification;
+  const classificationForResume = session.latestResult?.classification ?? {
+    workflow: session.selectedWorkflowProfile ?? "investigation",
+    confidence: 0.5,
+    rationale: "Fallback classification."
+  };
+  const { workflowProfile, verificationPolicy } = resolveSessionPolicy(session, {
+    classification: classificationForResume,
+    verificationCommand,
+    browserVerification
+  });
 
   let verificationResult: VerificationResult | null = null;
   let browserVerificationResult: BrowserVerificationResult | null = null;
 
-  if (!verificationCommand) {
+  if (!verificationCommand || verificationPolicy.terminal === "skipped") {
     verificationResult = null;
   } else {
     const verificationTraceId = `${approval.traceId}-verify`;
@@ -752,7 +1015,7 @@ export async function resumeSession(
     }
   }
 
-  if (browserVerification?.url) {
+  if (browserVerification?.url && verificationPolicy.browser !== "skipped") {
     const browserTraceBase = `${approval.traceId}-browser`;
     const openDecision = session.governor.evaluateAction({
       traceId: `${browserTraceBase}-open`,
@@ -814,8 +1077,15 @@ export async function resumeSession(
   session.latestResult = session.latestResult
     ? {
         ...session.latestResult,
+        workflowProfile,
+        verificationPolicy,
         verificationResult,
         browserVerificationResult,
+        unifiedVerification: buildUnifiedVerificationResult({
+          policyDecision: verificationPolicy,
+          terminalVerification: verificationResult,
+          browserVerification: browserVerificationResult
+        }),
         toolGovernorAudit: session.governor.getAuditRecords()
       }
     : null;
@@ -841,6 +1111,11 @@ export async function resumeSession(
     applied: true,
     message: `Patch preview applied; ${commandMessage}; ${browserMessage}.`,
     verificationResult,
-    browserVerificationResult
+    browserVerificationResult,
+    unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+      policyDecision: verificationPolicy,
+      terminalVerification: verificationResult,
+      browserVerification: browserVerificationResult
+    })
   };
 }

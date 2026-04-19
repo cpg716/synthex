@@ -5,15 +5,19 @@ import { executePlan, generatePatchPreview } from "@local-cursor/executor";
 import { readFileTool } from "@local-cursor/tools";
 import { LMStudioClient } from "@local-cursor/lmstudio";
 import { classifyTask, buildPromptShape } from "@local-cursor/control-model";
+import type { WorkflowKind } from "@local-cursor/shared";
 import {
   createOrContinueSession,
   recordPlanResult
 } from "../services/session-service.js";
+import { resolveVerificationPolicy, resolveWorkflowProfile } from "../services/workflow-policy.js";
+import { buildUnifiedVerificationResult } from "../services/verification-policy.js";
 
 const requestSchema = z.object({
   sessionId: z.string().optional(),
   repoPath: z.string().min(1),
   task: z.string().min(1),
+  workflowProfile: z.enum(["investigation", "bugfix", "refactor", "feature", "test_fix", "review"]).optional(),
   entryFile: z.string().optional(),
   verificationCommand: z.string().min(1).max(500).optional(),
   browserVerification: z.object({
@@ -31,6 +35,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       sessionId: parsed.sessionId,
       repoPath: parsed.repoPath,
       task: parsed.task,
+      workflowProfile: parsed.workflowProfile,
       entryFile: parsed.entryFile,
       verificationCommand: parsed.verificationCommand,
       browserVerification: parsed.browserVerification
@@ -44,6 +49,23 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
 
     const fileContents = parsed.entryFile ? await readFileTool(parsed.entryFile) : undefined;
     const classification = classifyTask(parsed.task);
+    const effectiveClassification = {
+      ...classification,
+      workflow: (parsed.workflowProfile ?? classification.workflow) as WorkflowKind,
+      rationale: parsed.workflowProfile && parsed.workflowProfile !== classification.workflow
+        ? `${classification.rationale} Workflow override applied: ${parsed.workflowProfile}.`
+        : classification.rationale
+    };
+    const workflowProfile = resolveWorkflowProfile({
+      classification: effectiveClassification,
+      workflowOverride: parsed.workflowProfile
+    });
+    const verificationPolicy = resolveVerificationPolicy({
+      profile: workflowProfile,
+      task: parsed.task,
+      verificationCommand: parsed.verificationCommand,
+      browserVerification: parsed.browserVerification
+    });
     const promptShape = buildPromptShape(parsed.task);
 
     const plan = await createPlan({
@@ -65,7 +87,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             entryFile,
             entryFileContents: fileContents,
             plan,
-            governor: session.governor
+            governor: session.governor,
+            limits: workflowProfile.executionBudget
           });
           const patchDecision = session.governor.evaluateAction({
             traceId,
@@ -94,7 +117,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
           });
 
           const persisted = recordPlanResult(session.id, {
-            classification,
+            classification: effectiveClassification,
+            workflowProfileOverride: parsed.workflowProfile,
             promptShape,
             plan,
             patchPreview,
@@ -109,33 +133,52 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             patchPreview,
             verificationResult: null,
             browserVerificationResult: null,
+            unifiedVerification: persisted.session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+              policyDecision: verificationPolicy,
+              terminalVerification: null,
+              browserVerification: null
+            }),
             executionTrace: execution.executionTrace,
             contextTrace: execution.contextTrace,
             toolGovernorAudit: session.governor.getAuditRecords(),
             pendingApproval: persisted.createdApproval,
-            sessionStatus: persisted.session.status
+            sessionStatus: persisted.session.status,
+            workflowProfile: persisted.session.latestResult?.workflowProfile ?? workflowProfile,
+            verificationPolicy,
+            classification: effectiveClassification
           };
         })()
       : {
           patchPreview: null,
           verificationResult: null,
           browserVerificationResult: null,
+          unifiedVerification: buildUnifiedVerificationResult({
+            policyDecision: verificationPolicy,
+            terminalVerification: null,
+            browserVerification: null
+          }),
           executionTrace: null,
           contextTrace: null,
           toolGovernorAudit: session.governor.getAuditRecords(),
           pendingApproval: null,
-          sessionStatus: session.status
+          sessionStatus: session.status,
+          workflowProfile,
+          verificationPolicy,
+          classification: effectiveClassification
         };
 
     return reply.send({
       sessionId: session.id,
       sessionStatus: patchPreview.sessionStatus,
-      classification,
+      classification: patchPreview.classification,
+      workflowProfile: patchPreview.workflowProfile,
+      verificationPolicy: patchPreview.verificationPolicy,
       promptShape,
       plan,
       patchPreview: patchPreview.patchPreview,
       verificationResult: patchPreview.verificationResult,
       browserVerificationResult: patchPreview.browserVerificationResult,
+      unifiedVerification: patchPreview.unifiedVerification,
       executionTrace: patchPreview.executionTrace,
       contextTrace: patchPreview.contextTrace,
       toolGovernorAudit: patchPreview.toolGovernorAudit,

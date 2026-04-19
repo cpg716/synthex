@@ -23,6 +23,7 @@ export class ZedSessionBridge {
 
   async ensureSession(input: {
     task: string;
+    workflowProfile?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
     editorContext: ZedTaskRequest["editorContext"];
     sessionId?: string;
     verificationCommand?: string;
@@ -33,6 +34,7 @@ export class ZedSessionBridge {
       sessionId: inheritedSessionId ?? undefined,
       repoPath: input.editorContext.repoPath,
       task: input.task,
+      workflowProfile: input.workflowProfile,
       entryFile: input.editorContext.currentFilePath,
       verificationCommand: input.verificationCommand,
       browserVerification: input.browserVerification
@@ -49,6 +51,7 @@ export class ZedSessionBridge {
       sessionId: inheritedSessionId ?? undefined,
       repoPath: input.editorContext.repoPath,
       task: taskWithContext,
+      workflowProfile: input.workflowProfile,
       entryFile: input.editorContext.currentFilePath,
       verificationCommand: input.verificationCommand,
       browserVerification: input.browserVerification

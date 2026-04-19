@@ -45,6 +45,41 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
       return sendJson(res, {
         sessionId,
         sessionStatus: "awaiting_approval",
+        workflowProfile: {
+          name: "bugfix",
+          autonomyLevel: "balanced",
+          applyMode: "approval_gated",
+          executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+          verificationDefaults: { terminal: "required", browser: "optional" },
+          reasons: ["stub"]
+        },
+        verificationPolicy: {
+          workflow: "bugfix",
+          terminal: "required",
+          browser: "optional",
+          applyMode: "approval_gated",
+          autonomyLevel: "balanced",
+          reasons: ["stub"]
+        },
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "bugfix",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["stub"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["stub"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:bugfix"],
+          source: "verification-policy-v1"
+        },
         classification: {},
         promptShape: {},
         plan: {
@@ -103,6 +138,33 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
         status: "applied",
         applied: true,
         message: "ok",
+        workflowProfile: {
+          name: "bugfix",
+          autonomyLevel: "balanced",
+          applyMode: "approval_gated",
+          executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
+          verificationDefaults: { terminal: "required", browser: "optional" },
+          reasons: ["stub"]
+        },
+        unifiedVerification: {
+          overallStatus: "not_run",
+          verificationDecision: "not_run",
+          policyDecision: {
+            workflow: "bugfix",
+            terminal: "required",
+            browser: "optional",
+            applyMode: "approval_gated",
+            autonomyLevel: "balanced",
+            reasons: ["stub"]
+          },
+          terminal: null,
+          browser: null,
+          reasons: ["stub"],
+          summary: "Verification not run.",
+          traceIds: [],
+          sourceReferences: ["workflow:bugfix"],
+          source: "verification-policy-v1"
+        },
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],

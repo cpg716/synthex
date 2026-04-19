@@ -48,7 +48,7 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", entryFile }
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
     });
     assert.equal(planned.statusCode, 200);
     const body = planned.json() as any;
@@ -82,6 +82,7 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.equal(resumeBody.applied, true);
     assert.equal(resumeBody.verificationResult?.success, true);
     assert.equal(String(resumeBody.verificationResult?.stdout ?? "").includes("route-verify-ok"), true);
+    assert.ok(resumeBody.unifiedVerification);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -131,7 +132,7 @@ test("session denial prevents apply on resume", async () => {
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", entryFile }
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
     });
     const body = planned.json() as any;
     const sessionId = body.sessionId as string;
@@ -218,7 +219,7 @@ test("session resume response includes browser verification result", async () =>
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", entryFile }
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
     });
     const body = planned.json() as any;
     const sessionId = body.sessionId as string;
@@ -244,6 +245,7 @@ test("session resume response includes browser verification result", async () =>
     assert.equal(resumeBody.applied, true);
     assert.equal(resumeBody.browserVerificationResult?.success, true);
     assert.equal(resumeBody.browserVerificationResult?.title, "Local App");
+    assert.ok(resumeBody.unifiedVerification);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -298,7 +300,7 @@ test("session persistence recovers pending approvals and latest result after res
     const planned = await app1.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", entryFile }
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
     });
     assert.equal(planned.statusCode, 200);
     const body = planned.json() as any;
@@ -327,6 +329,7 @@ test("session persistence recovers pending approvals and latest result after res
     assert.equal(latest.statusCode, 200);
     const latestBody = latest.json() as any;
     assert.equal(latestBody.latestResult?.plan?.summary, "s");
+    assert.ok(latestBody.latestResult?.unifiedVerification);
 
     await app2.inject({
       method: "POST",

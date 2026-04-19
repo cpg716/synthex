@@ -6,6 +6,7 @@ export default function App() {
   const [repoPath, setRepoPath] = useState("");
   const [entryFile, setEntryFile] = useState("");
   const [task, setTask] = useState("");
+  const [workflowProfile, setWorkflowProfile] = useState<"" | "investigation" | "bugfix" | "refactor" | "feature" | "test_fix" | "review">("");
   const [verificationCommand, setVerificationCommand] = useState("");
   const [browserVerificationUrl, setBrowserVerificationUrl] = useState("");
   const [result, setResult] = useState<any>(null);
@@ -21,6 +22,7 @@ export default function App() {
         sessionId: sessionId || undefined,
         repoPath,
         task,
+        workflowProfile: workflowProfile || undefined,
         entryFile: entryFile || undefined,
         verificationCommand: verificationCommand || undefined,
         browserVerification: browserVerificationUrl
@@ -84,6 +86,15 @@ export default function App() {
         <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Repo path" />
         <input value={entryFile} onChange={(e) => setEntryFile(e.target.value)} placeholder="Entry file (optional)" />
         <textarea value={task} onChange={(e) => setTask(e.target.value)} placeholder="Task" rows={6} />
+        <select value={workflowProfile} onChange={(e) => setWorkflowProfile(e.target.value as any)}>
+          <option value="">Workflow Profile: Auto</option>
+          <option value="investigation">investigation</option>
+          <option value="bugfix">bugfix</option>
+          <option value="refactor">refactor</option>
+          <option value="feature">feature</option>
+          <option value="test_fix">test_fix</option>
+          <option value="review">review</option>
+        </select>
         <input
           value={verificationCommand}
           onChange={(e) => setVerificationCommand(e.target.value)}
@@ -153,6 +164,19 @@ export default function App() {
           <section>
             <h2>Browser Verification Result</h2>
             <pre>{JSON.stringify(result.browserVerificationResult, null, 2)}</pre>
+          </section>
+
+          <section>
+            <h2>Workflow Profile</h2>
+            <pre>{JSON.stringify(result.workflowProfile, null, 2)}</pre>
+          </section>
+
+          <section>
+            <h2>Unified Verification</h2>
+            <p><strong>Status:</strong> {result.unifiedVerification?.overallStatus ?? "not_run"}</p>
+            <p><strong>Decision:</strong> {result.unifiedVerification?.verificationDecision ?? "not_run"}</p>
+            <p><strong>Summary:</strong> {result.unifiedVerification?.summary ?? "No unified verification available."}</p>
+            <pre>{JSON.stringify(result.unifiedVerification, null, 2)}</pre>
           </section>
 
           <section>

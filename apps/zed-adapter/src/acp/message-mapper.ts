@@ -4,6 +4,9 @@ export function mapPlanResponseToZed(response: AgentPlanResponse): ZedSessionSta
   return {
     sessionId: response.sessionId,
     sessionStatus: response.sessionStatus,
+    workflowProfile: response.workflowProfile,
+    verificationPolicy: response.verificationPolicy,
+    unifiedVerification: response.unifiedVerification,
     plan: response.plan,
     patchPreview: response.patchPreview,
     executionTrace: response.executionTrace,
@@ -21,6 +24,8 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
     status: response.status,
     applied: response.applied,
     message: response.message,
+    workflowProfile: response.workflowProfile,
+    unifiedVerification: response.unifiedVerification,
     pendingApprovals: response.pendingApprovals,
     terminalVerification: response.verificationResult,
     browserVerification: response.browserVerificationResult,
@@ -31,6 +36,9 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
 export function mapLatestResultSnapshot(latestResult: AgentResumeResponse["latestResult"]): ZedResumeResult["latest"] {
   return latestResult
     ? {
+        workflowProfile: latestResult.workflowProfile,
+        verificationPolicy: latestResult.verificationPolicy,
+        unifiedVerification: latestResult.unifiedVerification,
         plan: latestResult.plan,
         patchPreview: latestResult.patchPreview,
         executionTrace: latestResult.executionTrace,

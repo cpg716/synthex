@@ -15,6 +15,7 @@ const createSessionSchema = z.object({
   sessionId: z.string().optional(),
   repoPath: z.string().min(1),
   task: z.string().min(1),
+  workflowProfile: z.enum(["investigation", "bugfix", "refactor", "feature", "test_fix", "review"]).optional(),
   entryFile: z.string().optional(),
   verificationCommand: z.string().min(1).max(500).optional(),
   browserVerification: z.object({
@@ -57,6 +58,8 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     return reply.send({
       sessionId: session.id,
       status: session.status,
+      workflowProfile: session.latestResult?.workflowProfile ?? null,
+      unifiedVerification: session.latestResult?.unifiedVerification ?? null,
       latestResult: session.latestResult,
       pendingApprovals: listPendingApprovals(session.id)
     });
@@ -121,6 +124,8 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         message: resumed.message,
         verificationResult: resumed.verificationResult,
         browserVerificationResult: resumed.browserVerificationResult,
+        unifiedVerification: resumed.unifiedVerification,
+        workflowProfile: resumed.session.latestResult?.workflowProfile ?? null,
         pendingApprovals: listPendingApprovals(resumed.session.id),
         latestResult: resumed.session.latestResult
       });

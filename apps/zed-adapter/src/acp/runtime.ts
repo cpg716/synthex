@@ -13,6 +13,7 @@ export interface RuntimeBridge {
   getSessionIdForWorkspace(repoPath: string): string | null;
   ensureSession(input: {
     task: string;
+    workflowProfile?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
     editorContext: {
       repoPath: string;
       currentFilePath?: string;
@@ -132,6 +133,7 @@ export class AcpRuntime {
           safeEmit({ type: "task_accepted", requestId: request.requestId, detail: "Task accepted by ACP runtime." });
           const ensured = await this.bridge.ensureSession({
             task: request.payload.task,
+            workflowProfile: request.payload.workflowProfile,
             editorContext: request.payload.editorContext,
             sessionId: request.payload.sessionId,
             verificationCommand: request.payload.verificationCommand,

@@ -14,6 +14,7 @@ export interface PlanTaskInput {
   sessionId?: string;
   repoPath: string;
   task: string;
+  workflowProfile?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
   entryFile?: string;
   verificationCommand?: string;
   browserVerification?: BrowserVerificationInput;
@@ -23,6 +24,7 @@ export interface SessionInput {
   sessionId?: string;
   repoPath: string;
   task: string;
+  workflowProfile?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
   entryFile?: string;
   verificationCommand?: string;
   browserVerification?: BrowserVerificationInput;

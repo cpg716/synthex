@@ -24,6 +24,11 @@ export interface ExecutePlanInput {
   entryFileContents: string;
   plan: TaskPlan;
   governor: ToolGovernor;
+  limits?: {
+    maxSteps?: 1 | 2;
+    allowGrep?: boolean;
+    allowExtraFileRead?: boolean;
+  };
 }
 
 export interface ExecutePlanOutput {
@@ -84,6 +89,9 @@ function formatRepoCandidates(candidates: ReturnType<RepoIntelligenceService["fi
 }
 
 export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanOutput> {
+  const maxSteps = input.limits?.maxSteps ?? MAX_STEPS;
+  const allowGrep = input.limits?.allowGrep ?? true;
+  const allowExtraFileRead = input.limits?.allowExtraFileRead ?? true;
   const steps: string[] = [];
   const toolDecisions: ToolGovernorDecisionTrace[] = [];
   const contextSources = [input.entryFile];
@@ -114,7 +122,9 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   };
 
   console.info("[executor] loop start", {
-    maxSteps: MAX_STEPS,
+    maxSteps,
+    allowGrep,
+    allowExtraFileRead,
     entryFile: input.entryFile
   });
 
@@ -161,7 +171,7 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     });
   }
 
-  if (steps.length < MAX_STEPS && isRepoAwareTask(input.task) && isRepoQueryTask(input.task)) {
+  if (allowGrep && steps.length < maxSteps && isRepoAwareTask(input.task) && isRepoQueryTask(input.task)) {
     const grepDecision = addDecision("grep_search");
     if (query) {
       grepQuery = query;
@@ -188,7 +198,7 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     }
   }
 
-  if (steps.length < MAX_STEPS) {
+  if (allowExtraFileRead && steps.length < maxSteps) {
     const readDecision = addDecision("read_file");
     const hintedExtraPath = relevanceHints[0]?.filePath;
     const grepExtraPath = grepContext.includes("No matches.")
