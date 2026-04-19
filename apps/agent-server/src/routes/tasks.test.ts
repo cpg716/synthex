@@ -43,11 +43,24 @@ test("tasks plan response includes execution/context traces and governor audit",
           {
             message: {
               content: JSON.stringify({
-                filePath: entryFile,
-                beforeSnippet: "before",
-                afterSnippet: "after",
-                rationale: "rationale",
-                confidence: 0.8
+                summary: "Prepared 2 file patches.",
+                confidence: 0.8,
+                filePatches: [
+                  {
+                    filePath: entryFile,
+                    beforeSnippet: "before",
+                    afterSnippet: "after",
+                    rationale: "rationale",
+                    confidence: 0.8
+                  },
+                  {
+                    filePath: path.join(tempDir, "helper.ts"),
+                    beforeSnippet: "helper-before",
+                    afterSnippet: "helper-after",
+                    rationale: "helper rationale",
+                    confidence: 0.7
+                  }
+                ]
               })
             }
           }
@@ -82,6 +95,8 @@ test("tasks plan response includes execution/context traces and governor audit",
     assert.equal((body.unifiedVerification as { overallStatus?: string }).overallStatus === "not_run", true);
     assert.equal(body.refinementInputSummary, null);
     assert.deepEqual(body.localizedTargets, []);
+    assert.equal((body.patchPreview as any)?.filePatches?.length, 2);
+    assert.equal((body.patchPreview as any)?.summary, "Prepared 2 file patches.");
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

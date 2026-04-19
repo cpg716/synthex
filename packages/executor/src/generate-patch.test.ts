@@ -54,6 +54,31 @@ for (const mode of ["pure", "fenced", "think", "noisy"] as const) {
   });
 }
 
+test("parsePatchResponse handles bounded multi-file bundle JSON", () => {
+  const raw = JSON.stringify({
+    summary: "Update two files",
+    confidence: 0.7,
+    filePatches: [
+      patchObject,
+      {
+        filePath: "/tmp/other.ts",
+        beforeSnippet: "alpha\n",
+        afterSnippet: "beta\n",
+        rationale: "Adjust helper",
+        confidence: 0.9
+      }
+    ]
+  });
+  const parsed = parsePatchResponse(raw);
+
+  assert.equal(parsed.extractionSucceeded, true);
+  assert.ok(parsed.patch);
+  assert.equal(parsed.patch?.filePatches?.length, 2);
+  assert.equal(parsed.patch?.fileCount, 2);
+  assert.equal(parsed.patch?.summary, "Update two files");
+  assert.equal(parsed.patch?.filePatches?.[1]?.filePath, "/tmp/other.ts");
+});
+
 test("generatePatchPreview uses fallback on invalid response", async () => {
   const client = {
     chat: async () => "not valid json"
@@ -72,4 +97,5 @@ test("generatePatchPreview uses fallback on invalid response", async () => {
   assert.equal(patch.afterSnippet, "const a = 1;\n");
   assert.equal(patch.confidence, 0.1);
   assert.equal(patch.diffMetadata?.lineDelta, 0);
+  assert.equal(patch.filePatches?.length, 1);
 });

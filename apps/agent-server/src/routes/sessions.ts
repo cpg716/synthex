@@ -61,6 +61,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     const latestResult = session.latestResult
       ? {
           ...session.latestResult,
+          patchApplyResult: session.latestResult.patchApplyResult ?? null,
           targetedRefinement: session.latestResult.controlModel?.targetedRefinement ?? null,
           refinementDecision: session.latestResult.controlModel?.refinementDecision ?? null,
           escalationDecision: session.latestResult.controlModel?.escalationDecision ?? null,
@@ -83,6 +84,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       status: session.status,
       workflowProfile: session.latestResult?.workflowProfile ?? null,
       controlModel: session.latestResult?.controlModel ?? null,
+      patchApplyResult: session.latestResult?.patchApplyResult ?? null,
       targetedRefinement: session.latestResult?.controlModel?.targetedRefinement ?? null,
       refinementDecision: session.latestResult?.controlModel?.refinementDecision ?? null,
       escalationDecision: session.latestResult?.controlModel?.escalationDecision ?? null,
@@ -198,6 +200,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       const latestResult = resumed.session.latestResult
         ? {
             ...resumed.session.latestResult,
+            patchApplyResult: resumed.session.latestResult.patchApplyResult ?? null,
             targetedRefinement: resumed.session.latestResult.controlModel?.targetedRefinement ?? null,
             refinementDecision: resumed.session.latestResult.controlModel?.refinementDecision ?? null,
             escalationDecision: resumed.session.latestResult.controlModel?.escalationDecision ?? null,
@@ -225,6 +228,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         unifiedVerification: resumed.unifiedVerification,
         workflowProfile: resumed.session.latestResult?.workflowProfile ?? null,
         controlModel: resumed.session.latestResult?.controlModel ?? null,
+        patchApplyResult: resumed.session.latestResult?.patchApplyResult ?? null,
         targetedRefinement: resumed.session.latestResult?.controlModel?.targetedRefinement ?? null,
         refinementDecision: resumed.session.latestResult?.controlModel?.refinementDecision ?? null,
         escalationDecision: resumed.session.latestResult?.controlModel?.escalationDecision ?? null,

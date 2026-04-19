@@ -94,6 +94,7 @@ const planResponse: AgentPlanResponse = {
     confidence: 0.5
   },
   patchPreview: null,
+  patchApplyResult: null,
   verificationResult: null,
   browserVerificationResult: null,
   executionTrace: null,
@@ -114,6 +115,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.controlModel?.selectedWorkflow, "bugfix");
   assert.equal(mapped.refinementAttempted, false);
   assert.deepEqual(mapped.plan.steps, ["a"]);
+  assert.equal(mapped.patchApplyResult, null);
   assert.deepEqual(mapped.recentHistory.timeline, []);
 });
 
@@ -147,6 +149,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       moreActionBlocked: false,
       plan: planResponse.plan,
       patchPreview: null,
+      patchApplyResult: null,
       verificationResult: null,
       browserVerificationResult: null,
       executionTrace: null,
@@ -164,6 +167,8 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   assert.equal(mapped.unifiedVerification.overallStatus, "not_run");
   assert.equal(mapped.controlModel?.selectedWorkflow, "bugfix");
   assert.equal(mapped.latest?.plan.summary, "s");
+  assert.equal(mapped.patchApplyResult, null);
+  assert.equal(mapped.latest?.patchApplyResult, null);
   assert.deepEqual(mapped.recentHistory.attempts, []);
 });
 
@@ -277,4 +282,112 @@ test("mapPlanResponseToZed maps localization summaries", () => {
   assert.equal(mapped.localizationSummary, "Localized 1 snippet target: auth.ts:14.");
   assert.equal(mapped.localizedTargets?.[0]?.startLine, 14);
   assert.equal(mapped.targetedRefinement?.selectedSnippets[0]?.snippet, "return user.name;");
+});
+
+test("mapResumeResponseToZed maps multi-file apply results", () => {
+  const patchApplyResult = {
+    filesAttempted: ["/repo/a.ts", "/repo/b.ts"],
+    filesApplied: ["/repo/a.ts"],
+    filesSkipped: ["/repo/b.ts"],
+    conflicts: [{
+      filePath: "/repo/b.ts",
+      kind: "missing_anchor" as const,
+      reason: "beforeSnippet anchor was not found in the target file."
+    }],
+    results: [
+      {
+        filePath: "/repo/a.ts",
+        status: "applied" as const,
+        matchCount: 1,
+        reason: "Patch applied safely.",
+        confidence: 0.8
+      },
+      {
+        filePath: "/repo/b.ts",
+        status: "conflict" as const,
+        matchCount: 0,
+        reason: "beforeSnippet anchor was not found in the target file.",
+        confidence: 0.8,
+        conflictKind: "missing_anchor" as const
+      }
+    ],
+    summary: "Applied 1 of 2 file patches; 1 skipped due to conflicts or low confidence.",
+    partial: true,
+    traceId: "trace-apply",
+    source: "patch-apply-v1" as const
+  };
+
+  const resumeResponse: AgentResumeResponse = {
+    sessionId: "sess-apply",
+    status: "applied",
+    applied: true,
+    message: patchApplyResult.summary,
+    workflowProfile: planResponse.workflowProfile,
+    controlModel: planResponse.controlModel,
+    patchApplyResult,
+    unifiedVerification: planResponse.unifiedVerification,
+    verificationResult: null,
+    browserVerificationResult: null,
+    pendingApprovals: [],
+    recentHistory: {
+      timeline: [],
+      attempts: []
+    },
+    latestResult: {
+      classification: planResponse.classification,
+      workflowProfile: planResponse.workflowProfile,
+      verificationPolicy: planResponse.verificationPolicy,
+      unifiedVerification: planResponse.unifiedVerification,
+      promptShape: planResponse.promptShape,
+      controlModel: planResponse.controlModel,
+      targetedRefinement: null,
+      refinementDecision: null,
+      escalationDecision: null,
+      refinementAttempted: false,
+      moreActionBlocked: false,
+      plan: planResponse.plan,
+      patchPreview: {
+        filePath: "/repo/a.ts",
+        beforeSnippet: "a",
+        afterSnippet: "b",
+        rationale: "Update related files.",
+        confidence: 0.8,
+        summary: "Prepared 2 file patches.",
+        fileCount: 2,
+        totalLineDelta: 0,
+        filePatches: [
+          {
+            filePath: "/repo/a.ts",
+            beforeSnippet: "a",
+            afterSnippet: "b",
+            rationale: "Update A.",
+            confidence: 0.8
+          },
+          {
+            filePath: "/repo/b.ts",
+            beforeSnippet: "x",
+            afterSnippet: "y",
+            rationale: "Update B.",
+            confidence: 0.8
+          }
+        ]
+      },
+      patchApplyResult,
+      verificationResult: null,
+      browserVerificationResult: null,
+      executionTrace: null,
+      contextTrace: null,
+      toolGovernorAudit: [],
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
+    }
+  };
+
+  const mapped = mapResumeResponseToZed(resumeResponse);
+  assert.equal(mapped.patchApplyResult?.partial, true);
+  assert.deepEqual(mapped.patchApplyResult?.filesApplied, ["/repo/a.ts"]);
+  assert.equal(mapped.latest?.patchPreview?.filePatches?.length, 2);
+  assert.equal(mapped.latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
 });

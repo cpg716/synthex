@@ -187,6 +187,28 @@ export interface PlanResponse {
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
+  patchApplyResult?: {
+    filesAttempted: string[];
+    filesApplied: string[];
+    filesSkipped: string[];
+    conflicts: Array<{
+      filePath: string;
+      kind: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+      reason: string;
+    }>;
+    results: Array<{
+      filePath: string;
+      status: "applied" | "skipped" | "conflict";
+      matchCount: number | null;
+      reason: string;
+      confidence: number;
+      conflictKind?: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+    }>;
+    summary: string;
+    partial: boolean;
+    traceId: string;
+    source: "patch-apply-v1";
+  } | null;
   plan: {
     summary: string;
     assumptions: string[];
@@ -201,6 +223,23 @@ export interface PlanResponse {
     afterSnippet: string;
     rationale: string;
     confidence: number;
+    summary?: string;
+    fileCount?: number;
+    totalLineDelta?: number;
+    filePatches?: Array<{
+      filePath: string;
+      beforeSnippet: string;
+      afterSnippet: string;
+      rationale: string;
+      confidence: number;
+      diffMetadata?: {
+        beforeLength: number;
+        afterLength: number;
+        beforeLines: number;
+        afterLines: number;
+        lineDelta: number;
+      };
+    }>;
     diffMetadata?: {
       beforeLength: number;
       afterLength: number;
@@ -296,6 +335,8 @@ export interface PlanResponse {
     reason: string;
     traceId: string;
     targetFilePath: string;
+    targetFilePaths?: string[];
+    patchFileCount?: number;
     createdAt: string;
   } | null;
   recentHistory?: {

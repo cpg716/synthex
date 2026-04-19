@@ -49,15 +49,17 @@ function isPatchPreviewWeak(patchPreview: PatchPreview | null): boolean {
     return true;
   }
 
+  const filePatches = patchPreview.filePatches?.length ? patchPreview.filePatches : [patchPreview];
+
   if (patchPreview.confidence < 0.72) {
     return true;
   }
 
-  if (patchPreview.beforeSnippet === patchPreview.afterSnippet) {
+  if (filePatches.every((entry) => entry.beforeSnippet === entry.afterSnippet)) {
     return true;
   }
 
-  return /failed|fallback|unchanged/i.test(patchPreview.rationale);
+  return filePatches.some((entry) => /failed|fallback|unchanged/i.test(entry.rationale));
 }
 
 function deriveRefinementReason(patchPreview: PatchPreview | null): ControlModelRefinementDecision["reasonKind"] {
@@ -65,7 +67,8 @@ function deriveRefinementReason(patchPreview: PatchPreview | null): ControlModel
     return "parsing_instability";
   }
 
-  if (patchPreview.beforeSnippet === patchPreview.afterSnippet || /failed|fallback/i.test(patchPreview.rationale)) {
+  const filePatches = patchPreview.filePatches?.length ? patchPreview.filePatches : [patchPreview];
+  if (filePatches.every((entry) => entry.beforeSnippet === entry.afterSnippet) || filePatches.some((entry) => /failed|fallback/i.test(entry.rationale))) {
     return "parsing_instability";
   }
 
@@ -426,6 +429,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel: persisted.session.latestResult?.controlModel ?? controlModel,
+            patchApplyResult: persisted.session.latestResult?.patchApplyResult ?? null,
             targetedRefinement: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement ?? null,
             refinementAttempted,
             refinementInputSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.refinementInputSummary ?? null,
@@ -485,6 +489,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel,
+            patchApplyResult: null,
             targetedRefinement: null,
             refinementAttempted: false,
             refinementInputSummary: null,
@@ -513,6 +518,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       promptShape,
       targetedRefinement: patchPreview.targetedRefinement ?? null,
       controlModel: patchPreview.controlModel,
+      patchApplyResult: patchPreview.patchApplyResult ?? null,
       refinementDecision: patchPreview.controlModel?.refinementDecision ?? null,
       escalationDecision: patchPreview.controlModel?.escalationDecision ?? null,
       refinementInputSummary: patchPreview.refinementInputSummary ?? null,

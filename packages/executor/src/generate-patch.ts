@@ -1,5 +1,5 @@
 import { cleanLlmJsonResponse, extractFirstJsonObject } from "@synthex/shared";
-import type { PatchPreview, TaskPlan } from "@synthex/shared";
+import type { FilePatchPreviewEntry, PatchPreview, TaskPlan } from "@synthex/shared";
 import { LMStudioClient } from "@synthex/lmstudio";
 
 export interface GeneratePatchPreviewInput {
@@ -25,6 +25,7 @@ export interface PatchParseResult {
 }
 
 const MAX_SNIPPET_LENGTH = 4000;
+const MAX_FILE_PATCHES = 3;
 
 function clampConfidence(value: number): number {
   if (Number.isNaN(value)) {
@@ -47,16 +48,52 @@ function normalizeSnippet(value: unknown): string {
 }
 
 function normalizePatchPreview(patch: PatchPreview): PatchPreview {
-  const beforeSnippet = normalizeSnippet(patch.beforeSnippet);
-  const afterSnippet = normalizeSnippet(patch.afterSnippet);
+  const filePatches = normalizeFilePatches(patch.filePatches?.length ? patch.filePatches : [patch]).slice(0, MAX_FILE_PATCHES);
+  const primary = filePatches[0] ?? {
+    filePath: patch.filePath,
+    beforeSnippet: normalizeSnippet(patch.beforeSnippet),
+    afterSnippet: normalizeSnippet(patch.afterSnippet),
+    rationale: patch.rationale,
+    confidence: clampConfidence(patch.confidence),
+    diffMetadata: patch.diffMetadata
+  };
+  const beforeSnippet = primary.beforeSnippet;
+  const afterSnippet = primary.afterSnippet;
   const beforeLines = beforeSnippet ? beforeSnippet.split("\n").length : 0;
   const afterLines = afterSnippet ? afterSnippet.split("\n").length : 0;
 
   return {
-    ...patch,
+    ...primary,
     beforeSnippet,
     afterSnippet,
-    confidence: clampConfidence(patch.confidence),
+    confidence: clampConfidence(primary.confidence),
+    diffMetadata: {
+      beforeLength: beforeSnippet.length,
+      afterLength: afterSnippet.length,
+      beforeLines,
+      afterLines,
+      lineDelta: afterLines - beforeLines
+    },
+    summary: typeof patch.summary === "string" && patch.summary.trim().length > 0
+      ? patch.summary.trim()
+      : `Prepared ${filePatches.length} file patch${filePatches.length === 1 ? "" : "es"}.`,
+    fileCount: filePatches.length,
+    totalLineDelta: filePatches.reduce((total, entry) => total + (entry.diffMetadata?.lineDelta ?? 0), 0),
+    filePatches
+  };
+}
+
+function normalizeEntry(entry: FilePatchPreviewEntry): FilePatchPreviewEntry {
+  const beforeSnippet = normalizeSnippet(entry.beforeSnippet);
+  const afterSnippet = normalizeSnippet(entry.afterSnippet);
+  const beforeLines = beforeSnippet ? beforeSnippet.split("\n").length : 0;
+  const afterLines = afterSnippet ? afterSnippet.split("\n").length : 0;
+
+  return {
+    ...entry,
+    beforeSnippet,
+    afterSnippet,
+    confidence: clampConfidence(entry.confidence),
     diffMetadata: {
       beforeLength: beforeSnippet.length,
       afterLength: afterSnippet.length,
@@ -67,7 +104,7 @@ function normalizePatchPreview(patch: PatchPreview): PatchPreview {
   };
 }
 
-function isPatchPreview(value: unknown): value is PatchPreview {
+function isFilePatchPreviewEntry(value: unknown): value is FilePatchPreviewEntry {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -83,14 +120,53 @@ function isPatchPreview(value: unknown): value is PatchPreview {
   );
 }
 
+function normalizeFilePatches(entries: unknown[]): FilePatchPreviewEntry[] {
+  return entries
+    .filter(isFilePatchPreviewEntry)
+    .map((entry) => normalizeEntry(entry))
+    .slice(0, MAX_FILE_PATCHES);
+}
+
+function isPatchPreviewBundle(value: unknown): value is { summary?: string; confidence?: number; filePatches: unknown[] } {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const bundle = value as Record<string, unknown>;
+  return Array.isArray(bundle.filePatches);
+}
+
 function tryParsePatchPreview(input: string): { patch: PatchPreview | null; error: string | null } {
   try {
     const parsed = JSON.parse(input) as unknown;
-    if (!isPatchPreview(parsed)) {
+    if (isPatchPreviewBundle(parsed)) {
+      const normalizedEntries = normalizeFilePatches(parsed.filePatches);
+      if (normalizedEntries.length === 0) {
+        return { patch: null, error: "Parsed JSON patch bundle did not contain valid filePatches." };
+      }
+
+      return {
+        patch: normalizePatchPreview({
+          ...normalizedEntries[0]!,
+          summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
+          confidence: typeof parsed.confidence === "number" ? parsed.confidence : normalizedEntries[0]!.confidence,
+          filePatches: normalizedEntries
+        }),
+        error: null
+      };
+    }
+
+    if (!isFilePatchPreviewEntry(parsed)) {
       return { patch: null, error: "Parsed JSON does not match PatchPreview shape." };
     }
 
-    return { patch: normalizePatchPreview(parsed), error: null };
+    return {
+      patch: normalizePatchPreview({
+        ...parsed,
+        filePatches: [parsed]
+      }),
+      error: null
+    };
   } catch (error) {
     return { patch: null, error: error instanceof Error ? error.message : "Unknown parse error." };
   }
@@ -164,11 +240,17 @@ Output rules:
 
 Return this exact JSON shape:
 {
-  "filePath": string,
-  "beforeSnippet": string,
-  "afterSnippet": string,
-  "rationale": string,
-  "confidence": number
+  "summary": string,
+  "confidence": number,
+  "filePatches": [
+    {
+      "filePath": string,
+      "beforeSnippet": string,
+      "afterSnippet": string,
+      "rationale": string,
+      "confidence": number
+    }
+  ]
 }
 
 Scope rules:
@@ -176,6 +258,7 @@ Scope rules:
 - Prefer a minimal improvement.
 - Do not rewrite the full file unless absolutely necessary.
 - Use snippets, not full-file content.
+- Propose at most 3 file patches.
 
 Task:
 ${input.task}

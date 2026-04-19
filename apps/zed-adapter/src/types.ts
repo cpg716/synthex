@@ -250,6 +250,9 @@ export interface PatchPreviewShape {
   afterSnippet: string;
   rationale: string;
   confidence: number;
+  summary?: string;
+  fileCount?: number;
+  totalLineDelta?: number;
   diffMetadata?: {
     beforeLength: number;
     afterLength: number;
@@ -257,6 +260,43 @@ export interface PatchPreviewShape {
     afterLines: number;
     lineDelta: number;
   };
+  filePatches?: Array<{
+    filePath: string;
+    beforeSnippet: string;
+    afterSnippet: string;
+    rationale: string;
+    confidence: number;
+    diffMetadata?: {
+      beforeLength: number;
+      afterLength: number;
+      beforeLines: number;
+      afterLines: number;
+      lineDelta: number;
+    };
+  }>;
+}
+
+export interface PatchApplyResultShape {
+  filesAttempted: string[];
+  filesApplied: string[];
+  filesSkipped: string[];
+  conflicts: Array<{
+    filePath: string;
+    kind: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+    reason: string;
+  }>;
+  results: Array<{
+    filePath: string;
+    status: "applied" | "skipped" | "conflict";
+    matchCount: number | null;
+    reason: string;
+    confidence: number;
+    conflictKind?: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+  }>;
+  summary: string;
+  partial: boolean;
+  traceId: string;
+  source: "patch-apply-v1";
 }
 
 export interface ToolDecisionShape {
@@ -343,6 +383,8 @@ export interface PendingApprovalShape {
   reason: string;
   traceId: string;
   targetFilePath: string;
+  targetFilePaths?: string[];
+  patchFileCount?: number;
   createdAt: string;
 }
 
@@ -425,6 +467,7 @@ export interface AgentPlanResponse {
   moreActionBlocked?: boolean;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
+  patchApplyResult?: PatchApplyResultShape | null;
   verificationResult: TerminalVerificationShape | null;
   browserVerificationResult: BrowserVerificationShape | null;
   executionTrace: ExecutionTraceShape | null;
@@ -463,6 +506,7 @@ export interface AgentResumeResponse {
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;
+  patchApplyResult?: PatchApplyResultShape | null;
   verificationResult: TerminalVerificationShape | null;
   browserVerificationResult: BrowserVerificationShape | null;
   pendingApprovals: PendingApprovalShape[];
@@ -491,6 +535,7 @@ export interface AgentLatestSessionResponse {
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification?: UnifiedVerificationShape | null;
+  patchApplyResult?: PatchApplyResultShape | null;
   latestResult: AgentResumeResponse["latestResult"];
   pendingApprovals: PendingApprovalShape[];
   recentHistory?: SessionRecentHistoryShape;
@@ -529,6 +574,7 @@ export interface ZedSessionStartResult {
   moreActionBlocked?: boolean;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
+  patchApplyResult?: PatchApplyResultShape | null;
   executionTrace: ExecutionTraceShape | null;
   contextTrace: ContextTraceShape | null;
   toolGovernorAudit: unknown[];
@@ -561,6 +607,7 @@ export interface ZedResumeResult {
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;
+  patchApplyResult?: PatchApplyResultShape | null;
   pendingApprovals: PendingApprovalShape[];
   terminalVerification: TerminalVerificationShape | null;
   browserVerification: BrowserVerificationShape | null;

@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { ControlModelDecisionSummary, PatchPreview, TaskPlan } from "@synthex/shared";
+import type { ControlModelDecisionSummary, FilePatchPreviewEntry, PatchPreview, TaskPlan } from "@synthex/shared";
 import {
   createOrContinueSession,
   decideApproval,
@@ -47,6 +47,17 @@ function patch(filePath: string, beforeSnippet: string, afterSnippet: string): P
       afterLines: afterSnippet.split("\n").length,
       lineDelta: afterSnippet.split("\n").length - beforeSnippet.split("\n").length
     }
+  };
+}
+
+function multiPatch(entries: FilePatchPreviewEntry[], summary = `Prepared ${entries.length} file patches.`): PatchPreview {
+  const first = entries[0]!;
+  return {
+    ...first,
+    summary,
+    fileCount: entries.length,
+    totalLineDelta: entries.reduce((total, entry) => total + (entry.diffMetadata?.lineDelta ?? 0), 0),
+    filePatches: entries
   };
 }
 
@@ -153,6 +164,154 @@ test("session transitions: pending -> approved -> applied", async () => {
   const attempts = getSessionAttempts(session.id);
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0]?.status, "applied");
+});
+
+test("multi-file apply safely updates more than one file", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-multi-apply-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-multi"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  const pending = listPendingApprovals(session.id);
+  assert.equal(pending[0]?.patchFileCount, 2);
+  assert.deepEqual(pending[0]?.targetFilePaths, [entryFile, helperFile]);
+  await decideApproval(session.id, pending[0]!.id, "approve");
+  const resumed = await resumeSession(session.id, {
+    verificationCommand: `${process.execPath} -e "console.log('multi-verify-ok')"`
+  });
+
+  assert.equal(resumed.applied, true);
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.deepEqual(latest?.patchApplyResult?.filesApplied, [entryFile, helperFile]);
+  assert.equal(latest?.patchApplyResult?.partial, false);
+  assert.equal((await fs.readFile(entryFile, "utf8")).includes("const x = 2;"), true);
+  assert.equal((await fs.readFile(helperFile, "utf8")).includes("helper = 2"), true);
+});
+
+test("multi-file apply records partial conflict without corrupting unaffected files", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-multi-conflict-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-multi-conflict"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  const pending = listPendingApprovals(session.id);
+  await decideApproval(session.id, pending[0]!.id, "approve");
+  const resumed = await resumeSession(session.id);
+
+  assert.equal(resumed.applied, true);
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.patchApplyResult?.partial, true);
+  assert.deepEqual(latest?.patchApplyResult?.filesApplied, [entryFile]);
+  assert.deepEqual(latest?.patchApplyResult?.filesSkipped, [helperFile]);
+  assert.equal(latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
+  assert.equal((await fs.readFile(entryFile, "utf8")).includes("const x = 2;"), true);
+  assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 9;\n");
+});
+
+test("multi-file apply refuses ambiguous anchors safely", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-multi-ambiguous-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const value = 1;\nconst value = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([{
+      filePath: entryFile,
+      beforeSnippet: "const value = 1;\n",
+      afterSnippet: "const value = 2;\n",
+      rationale: "Update duplicated value.",
+      confidence: 0.8
+    }]),
+    executionTrace: executionTrace(entryFile, "trace-ambiguous"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  const pending = listPendingApprovals(session.id);
+  await decideApproval(session.id, pending[0]!.id, "approve");
+  const resumed = await resumeSession(session.id);
+
+  assert.equal(resumed.applied, false);
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.patchApplyResult?.filesApplied.length, 0);
+  assert.equal(latest?.patchApplyResult?.conflicts[0]?.kind, "ambiguous_anchor");
+  assert.equal(await fs.readFile(entryFile, "utf8"), "const value = 1;\nconst value = 1;\n");
 });
 
 test("denied approval blocks resume apply", async () => {

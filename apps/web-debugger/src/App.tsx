@@ -152,6 +152,9 @@ export default function App() {
           <h2>Pending Approvals</h2>
           <pre>{JSON.stringify(pendingApprovals, null, 2)}</pre>
           {pendingApprovals.map((approval) => (
+            <p key={`${approval.id}-scope`}><strong>Scope:</strong> {approval.patchFileCount ?? approval.targetFilePaths?.length ?? 1} file(s)</p>
+          ))}
+          {pendingApprovals.map((approval) => (
             <div key={approval.id} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
               <button type="button" onClick={() => onDecision(approval.id, "approve")}>Approve</button>
               <button type="button" onClick={() => onDecision(approval.id, "deny")}>Deny</button>
@@ -289,6 +292,43 @@ export default function App() {
           <section>
             <h2>Patch Preview</h2>
             <pre>{JSON.stringify(result.patchPreview, null, 2)}</pre>
+            {result.patchPreview?.filePatches?.length > 0 && (
+              <div>
+                <strong>Preview Files</strong>
+                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                  {result.patchPreview.filePatches.map((item: any, index: number) => (
+                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.filePath}</strong> · confidence {item.confidence}</p>
+                      <p>{item.rationale}</p>
+                      <p><strong>Before</strong></p>
+                      <pre>{item.beforeSnippet}</pre>
+                      <p><strong>After</strong></p>
+                      <pre>{item.afterSnippet}</pre>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h2>Apply Result</h2>
+            {result.patchApplyResult
+              ? (
+                <div style={{ display: "grid", gap: 8 }}>
+                  <p><strong>Summary:</strong> {result.patchApplyResult.summary}</p>
+                  <p><strong>Applied:</strong> {result.patchApplyResult.filesApplied.join(", ") || "none"}</p>
+                  <p><strong>Skipped:</strong> {result.patchApplyResult.filesSkipped.join(", ") || "none"}</p>
+                  {result.patchApplyResult.results.map((item: any, index: number) => (
+                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.filePath}</strong> · {item.status}</p>
+                      <p>{item.reason}</p>
+                      <p><strong>Matches:</strong> {item.matchCount ?? "n/a"} · <strong>Confidence:</strong> {item.confidence}</p>
+                    </div>
+                  ))}
+                </div>
+              )
+              : <p>No apply result recorded yet.</p>}
           </section>
 
           <section>

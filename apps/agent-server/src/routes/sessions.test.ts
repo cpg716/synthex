@@ -33,11 +33,24 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
       ok: true,
       json: async () => ({
         choices: [{ message: { content: JSON.stringify({
-          filePath: entryFile,
-          beforeSnippet: "const z = 1;\n",
-          afterSnippet: "const z = 3;\n",
-          rationale: "r",
-          confidence: 0.8
+          summary: "Prepared 2 file patches.",
+          confidence: 0.8,
+          filePatches: [
+            {
+              filePath: entryFile,
+              beforeSnippet: "const z = 1;\n",
+              afterSnippet: "const z = 3;\n",
+              rationale: "Update entry file.",
+              confidence: 0.8
+            },
+            {
+              filePath: path.join(repoPath, "helper.ts"),
+              beforeSnippet: "export const helper = 1;\n",
+              afterSnippet: "export const helper = 3;\n",
+              rationale: "Keep helper in sync.",
+              confidence: 0.8
+            }
+          ]
         }) } }]
       })
     } as Response;
@@ -45,6 +58,7 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
 
   const app = await createApp();
   try {
+    await fs.writeFile(path.join(repoPath, "helper.ts"), "export const helper = 1;\n", "utf8");
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
@@ -59,6 +73,8 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.equal(Array.isArray(body.recentHistory?.timeline), true);
     assert.equal(Array.isArray(body.recentHistory?.attempts), true);
     assert.ok(body.controlModel);
+    assert.equal(body.pendingApproval?.patchFileCount, 2);
+    assert.deepEqual(body.patchPreview?.filePatches?.map((item: any) => item.filePath), [entryFile, path.join(repoPath, "helper.ts")]);
 
     const listed = await app.inject({
       method: "GET",
@@ -85,9 +101,108 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.equal(resumeBody.applied, true);
     assert.equal(resumeBody.verificationResult?.success, true);
     assert.equal(String(resumeBody.verificationResult?.stdout ?? "").includes("route-verify-ok"), true);
+    assert.equal(resumeBody.patchApplyResult?.filesApplied.length, 2);
+    assert.equal(resumeBody.patchApplyResult?.partial, false);
     assert.ok(resumeBody.unifiedVerification);
     assert.equal(Array.isArray(resumeBody.recentHistory?.timeline), true);
     assert.ok(resumeBody.controlModel);
+
+    const latest = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/result`
+    });
+    const latestBody = latest.json() as any;
+    assert.equal(latestBody.latestResult?.patchApplyResult?.filesApplied.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("session resume reports partial multi-file apply conflict details", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-multi-conflict-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const z = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile, helperFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          summary: "Prepared 2 file patches.",
+          confidence: 0.8,
+          filePatches: [
+            {
+              filePath: entryFile,
+              beforeSnippet: "const z = 1;\n",
+              afterSnippet: "const z = 2;\n",
+              rationale: "Update entry.",
+              confidence: 0.8
+            },
+            {
+              filePath: helperFile,
+              beforeSnippet: "export const helper = 1;\n",
+              afterSnippet: "export const helper = 2;\n",
+              rationale: "Update helper.",
+              confidence: 0.8
+            }
+          ]
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+    });
+    const body = planned.json() as any;
+    const sessionId = body.sessionId as string;
+    const approvalId = body.pendingApproval?.id as string;
+
+    await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${approvalId}`,
+      payload: { decision: "approve" }
+    });
+
+    const resumed = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {}
+    });
+    assert.equal(resumed.statusCode, 200);
+    const resumeBody = resumed.json() as any;
+    assert.equal(resumeBody.applied, true);
+    assert.equal(resumeBody.patchApplyResult?.partial, true);
+    assert.deepEqual(resumeBody.patchApplyResult?.filesApplied, [entryFile]);
+    assert.deepEqual(resumeBody.patchApplyResult?.filesSkipped, [helperFile]);
+    assert.equal(resumeBody.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

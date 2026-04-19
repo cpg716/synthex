@@ -19,6 +19,7 @@ import type {
   ControlModelTaskClassification,
   ExecutionTrace,
   PatchPreview,
+  PatchApplyResult,
   TaskPlan,
   ToolGovernorDecisionTrace,
   UnifiedVerificationResult,
@@ -75,7 +76,8 @@ const MAX_SUMMARY_LENGTH = 220;
 const MAX_PAYLOAD_STRING_LENGTH = 140;
 const MAX_PAYLOAD_KEYS = 8;
 const MAX_REASON_LENGTH = 160;
-const SESSION_STORE_VERSION = 4;
+const SESSION_STORE_VERSION = 5;
+const MIN_APPLY_CONFIDENCE = 0.5;
 
 export interface PendingApproval {
   id: string;
@@ -84,6 +86,8 @@ export interface PendingApproval {
   reason: string;
   traceId: string;
   targetFilePath: string;
+  targetFilePaths: string[];
+  patchFileCount: number;
   patchPreview: PatchPreview;
   createdAt: string;
   decidedAt?: string;
@@ -139,6 +143,7 @@ export interface SessionResultSnapshot {
   promptShape: unknown;
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
+  patchApplyResult: PatchApplyResult | null;
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
   unifiedVerification: UnifiedVerificationResult;
@@ -183,6 +188,7 @@ export interface PlanResultInput {
   promptShape: unknown;
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
+  patchApplyResult?: PatchApplyResult | null;
   verificationResult?: VerificationResult | null;
   browserVerificationResult?: BrowserVerificationResult | null;
   executionTrace: ExecutionTrace | null;
@@ -208,6 +214,23 @@ const patchPreviewSchema = z.object({
   afterSnippet: z.string(),
   rationale: z.string(),
   confidence: z.number(),
+  summary: z.string().optional(),
+  fileCount: z.number().optional(),
+  totalLineDelta: z.number().optional(),
+  filePatches: z.array(z.object({
+    filePath: z.string(),
+    beforeSnippet: z.string(),
+    afterSnippet: z.string(),
+    rationale: z.string(),
+    confidence: z.number(),
+    diffMetadata: z.object({
+      beforeLength: z.number(),
+      afterLength: z.number(),
+      beforeLines: z.number(),
+      afterLines: z.number(),
+      lineDelta: z.number()
+    }).optional()
+  })).optional(),
   diffMetadata: z.object({
     beforeLength: z.number(),
     afterLength: z.number(),
@@ -224,9 +247,34 @@ const pendingApprovalSchema = z.object({
   reason: z.string(),
   traceId: z.string(),
   targetFilePath: z.string(),
+  targetFilePaths: z.array(z.string()).optional().default([]),
+  patchFileCount: z.number().optional().default(1),
   patchPreview: patchPreviewSchema,
   createdAt: z.string(),
   decidedAt: z.string().optional()
+});
+
+const patchApplyResultSchema = z.object({
+  filesAttempted: z.array(z.string()),
+  filesApplied: z.array(z.string()),
+  filesSkipped: z.array(z.string()),
+  conflicts: z.array(z.object({
+    filePath: z.string(),
+    kind: z.enum(["outside_repo", "invalid_anchor", "missing_anchor", "ambiguous_anchor", "duplicate_target", "read_failed", "write_failed", "low_confidence"]),
+    reason: z.string()
+  })),
+  results: z.array(z.object({
+    filePath: z.string(),
+    status: z.enum(["applied", "skipped", "conflict"]),
+    matchCount: z.number().nullable(),
+    reason: z.string(),
+    confidence: z.number(),
+    conflictKind: z.enum(["outside_repo", "invalid_anchor", "missing_anchor", "ambiguous_anchor", "duplicate_target", "read_failed", "write_failed", "low_confidence"]).optional()
+  })),
+  summary: z.string(),
+  partial: z.boolean(),
+  traceId: z.string(),
+  source: z.literal("patch-apply-v1")
 });
 
 const sessionTimelineEventSchema = z.object({
@@ -311,6 +359,7 @@ const sessionResultSnapshotSchema = z.object({
   promptShape: z.unknown(),
   plan: taskPlanSchema,
   patchPreview: patchPreviewSchema.nullable(),
+  patchApplyResult: patchApplyResultSchema.nullable().optional(),
   verificationResult: z.unknown().nullable(),
   browserVerificationResult: z.unknown().nullable(),
   unifiedVerification: z.object({
@@ -377,7 +426,7 @@ const persistedSessionSchema = z.object({
 });
 
 const persistedStoreSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -619,6 +668,19 @@ function updateLatestTargetedRefinement(
   }
 }
 
+function updateLatestPatchApplyResult(
+  session: TaskSessionRecord,
+  patchApplyResult: PatchApplyResult | null
+): void {
+  if (!session.latestResult) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    patchApplyResult
+  };
+}
+
 function buildRefinementAndEscalationForStop(session: TaskSessionRecord, input: {
   workflow: WorkflowKind;
   reasonKind: ControlModelRefinementDecision["reasonKind"];
@@ -773,6 +835,7 @@ async function buildRuntimeErrorResponse(
     traceIds?: string[];
     verificationPolicy?: VerificationPolicyDecision;
     retryReasonKind?: "insufficient_context" | "weak_patch_proposal" | "failed_verification";
+    patchApplyResult?: PatchApplyResult | null;
   }
 ): Promise<{
   session: TaskSessionRecord;
@@ -794,6 +857,7 @@ async function buildRuntimeErrorResponse(
     completedAt: timestamp,
     traceIds: input.traceIds
   });
+  updateLatestPatchApplyResult(session, input.patchApplyResult ?? session.latestResult?.patchApplyResult ?? null);
   recordTimelineEvent(session, {
     type: "runtime_error",
     summary: input.reason,
@@ -1322,6 +1386,7 @@ export function recordPlanResult(
     promptShape: input.promptShape,
     plan: input.plan,
     patchPreview: input.patchPreview,
+    patchApplyResult: input.patchApplyResult ?? null,
     verificationResult: input.verificationResult ?? null,
     browserVerificationResult: input.browserVerificationResult ?? null,
     unifiedVerification: initialUnifiedVerification,
@@ -1422,14 +1487,17 @@ export function recordPlanResult(
     });
   }
 
+  const patchEntries = input.patchPreview ? getPatchEntries(input.patchPreview) : [];
   if (input.patchPreview) {
     recordTimelineEvent(session, {
       type: "patch_preview_generated",
-      summary: `Patch preview prepared for ${compactPath(input.patchPreview.filePath)}.`,
+      summary: `Patch preview prepared for ${summarizePatchScope(input.patchPreview)}.`,
       payload: {
         filePath: input.patchPreview.filePath,
         confidence: input.patchPreview.confidence,
-        lineDelta: input.patchPreview.diffMetadata?.lineDelta ?? null
+        lineDelta: input.patchPreview.diffMetadata?.lineDelta ?? null,
+        fileCount: patchEntries.length,
+        totalLineDelta: input.patchPreview.totalLineDelta ?? null
       },
       traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
       attemptNumber: attempt.attemptNumber
@@ -1472,7 +1540,7 @@ export function recordPlanResult(
       updateLatestRetryStrategy(session, input.controlModel.retryStrategy);
       updateAttempt(session, attempt.attemptNumber, {
         status: "preview_only",
-        outcome: `Preview generated for ${compactPath(input.patchPreview.filePath)}; apply disabled by workflow.`,
+        outcome: `Preview generated for ${summarizePatchScope(input.patchPreview)}; apply disabled by workflow.`,
         completedAt: nowIso()
       });
       session.updatedAt = nowIso();
@@ -1525,6 +1593,8 @@ export function recordPlanResult(
         reason: decision.reason,
         traceId: decision.traceId,
         targetFilePath: input.patchPreview.filePath,
+        targetFilePaths: patchEntries.map((entry) => entry.filePath),
+        patchFileCount: patchEntries.length,
         patchPreview: input.patchPreview,
         createdAt: nowIso()
       };
@@ -1533,19 +1603,20 @@ export function recordPlanResult(
       createdApproval = approval;
       recordTimelineEvent(session, {
         type: "approval_requested",
-        summary: `Approval requested to apply ${compactPath(input.patchPreview.filePath)}.`,
+        summary: `Approval requested to apply ${summarizePatchScope(input.patchPreview)}.`,
         payload: {
           approvalId: approval.id,
           action: approval.action,
           filePath: approval.targetFilePath,
-          reason: approval.reason
+          reason: approval.reason,
+          fileCount: approval.patchFileCount
         },
         traceIds: [approval.traceId],
         attemptNumber: attempt.attemptNumber
       });
       updateAttempt(session, attempt.attemptNumber, {
         status: "awaiting_approval",
-        outcome: `Awaiting approval to apply ${compactPath(input.patchPreview.filePath)}.`,
+        outcome: `Awaiting approval to apply ${summarizePatchScope(input.patchPreview)}.`,
         traceIds: [approval.traceId],
         refinementAttempted: input.controlModel.refinementDecision?.attempted ?? false,
         refinementSummary: input.controlModel.refinementDecision?.summary,
@@ -1618,12 +1689,13 @@ export async function decideApproval(
   session.updatedAt = approval.decidedAt;
   recordTimelineEvent(session, {
     type: "approval_decided",
-    summary: `Approval ${decision}d for ${compactPath(approval.targetFilePath)}.`,
+    summary: `Approval ${decision}d for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
     payload: {
       approvalId: approval.id,
       decision,
       filePath: approval.targetFilePath,
-      status: approval.status
+      status: approval.status,
+      fileCount: approval.patchFileCount
     },
     traceIds: [approval.traceId],
     attemptNumber: attempt?.attemptNumber
@@ -1673,8 +1745,8 @@ export async function decideApproval(
   updateAttempt(session, attempt?.attemptNumber, {
     status: decision === "approve" ? "ready_to_resume" : "blocked",
     outcome: decision === "approve"
-      ? `Approval granted for ${compactPath(approval.targetFilePath)}.`
-      : `${decision === "deny" ? "Approval denied" : "Approval cancelled"} for ${compactPath(approval.targetFilePath)}.`,
+      ? `Approval granted for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`
+      : `${decision === "deny" ? "Approval denied" : "Approval cancelled"} for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
     traceIds: [approval.traceId],
     completedAt: decision === "approve" ? undefined : approval.decidedAt,
     refinementSummary: decision === "approve" ? undefined : session.latestResult?.controlModel?.refinementDecision?.summary,
@@ -1712,9 +1784,198 @@ function countOccurrences(source: string, token: string): number {
   return count;
 }
 
+function getPatchEntries(patchPreview: PatchPreview | null | undefined): NonNullable<PatchPreview["filePatches"]> {
+  if (!patchPreview) {
+    return [];
+  }
+  const entries = patchPreview.filePatches?.length
+    ? patchPreview.filePatches
+    : [{
+        filePath: patchPreview.filePath,
+        beforeSnippet: patchPreview.beforeSnippet,
+        afterSnippet: patchPreview.afterSnippet,
+        rationale: patchPreview.rationale,
+        confidence: patchPreview.confidence,
+        diffMetadata: patchPreview.diffMetadata
+      }];
+  return entries.slice(0, 3);
+}
+
+function summarizePatchScope(patchPreview: PatchPreview): string {
+  const entries = getPatchEntries(patchPreview);
+  const label = entries.length === 1
+    ? compactPath(entries[0]!.filePath)
+    : `${entries.length} files`;
+  return label;
+}
+
+function createPatchApplyResult(input: {
+  traceId: string;
+  attempted: string[];
+  results: PatchApplyResult["results"];
+}): PatchApplyResult {
+  const filesApplied = input.results.filter((item) => item.status === "applied").map((item) => item.filePath);
+  const filesSkipped = input.results.filter((item) => item.status !== "applied").map((item) => item.filePath);
+  const conflicts = input.results
+    .filter((item) => item.status === "conflict")
+    .map((item) => ({
+      filePath: item.filePath,
+      kind: item.conflictKind ?? "invalid_anchor",
+      reason: item.reason
+    }));
+  const partial = filesApplied.length > 0 && filesSkipped.length > 0;
+  const summary = filesApplied.length === input.attempted.length
+    ? `Applied ${filesApplied.length} file patch${filesApplied.length === 1 ? "" : "es"} successfully.`
+    : filesApplied.length === 0
+      ? `Applied 0 of ${input.attempted.length} file patches; all changes were refused safely.`
+      : `Applied ${filesApplied.length} of ${input.attempted.length} file patches; ${filesSkipped.length} skipped due to conflicts or low confidence.`;
+
+  return {
+    filesAttempted: input.attempted,
+    filesApplied,
+    filesSkipped,
+    conflicts,
+    results: input.results,
+    summary,
+    partial,
+    traceId: input.traceId,
+    source: "patch-apply-v1"
+  };
+}
+
 export interface ResumeSessionInput {
   verificationCommand?: string;
   browserVerification?: BrowserVerificationInput;
+}
+
+async function applyPatchPreviewSafely(input: {
+  repoPath: string;
+  patchPreview: PatchPreview;
+  traceId: string;
+}): Promise<PatchApplyResult> {
+  const attempted = getPatchEntries(input.patchPreview).map((entry) => entry.filePath);
+  const results: PatchApplyResult["results"] = [];
+  const seenFilePaths = new Set<string>();
+  const nextContents = new Map<string, string>();
+
+  for (const entry of getPatchEntries(input.patchPreview)) {
+    if (seenFilePaths.has(entry.filePath)) {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: null,
+        reason: "Duplicate file target in multi-file patch preview.",
+        confidence: entry.confidence,
+        conflictKind: "duplicate_target"
+      });
+      continue;
+    }
+    seenFilePaths.add(entry.filePath);
+
+    if (!isPathInsideRepo(input.repoPath, entry.filePath)) {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: null,
+        reason: "Target file path is outside repo boundary.",
+        confidence: entry.confidence,
+        conflictKind: "outside_repo"
+      });
+      continue;
+    }
+
+    if (!entry.beforeSnippet || typeof entry.beforeSnippet !== "string") {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: null,
+        reason: "Patch preview beforeSnippet is invalid for apply.",
+        confidence: entry.confidence,
+        conflictKind: "invalid_anchor"
+      });
+      continue;
+    }
+
+    if (entry.confidence < MIN_APPLY_CONFIDENCE) {
+      results.push({
+        filePath: entry.filePath,
+        status: "skipped",
+        matchCount: null,
+        reason: `Patch confidence ${entry.confidence.toFixed(2)} is below the safe apply threshold.`,
+        confidence: entry.confidence,
+        conflictKind: "low_confidence"
+      });
+      continue;
+    }
+
+    let current = "";
+    try {
+      current = await fs.readFile(entry.filePath, "utf8");
+    } catch (error) {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: null,
+        reason: error instanceof Error ? `Read failed during apply: ${error.message}` : "Read failed during apply.",
+        confidence: entry.confidence,
+        conflictKind: "read_failed"
+      });
+      continue;
+    }
+
+    const occurrences = countOccurrences(current, entry.beforeSnippet);
+    if (occurrences === 0) {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: 0,
+        reason: "beforeSnippet anchor was not found in the target file.",
+        confidence: entry.confidence,
+        conflictKind: "missing_anchor"
+      });
+      continue;
+    }
+    if (occurrences > 1) {
+      results.push({
+        filePath: entry.filePath,
+        status: "conflict",
+        matchCount: occurrences,
+        reason: "beforeSnippet anchor matched more than once in the target file.",
+        confidence: entry.confidence,
+        conflictKind: "ambiguous_anchor"
+      });
+      continue;
+    }
+
+    nextContents.set(entry.filePath, current.replace(entry.beforeSnippet, entry.afterSnippet));
+    results.push({
+      filePath: entry.filePath,
+      status: "applied",
+      matchCount: occurrences,
+      reason: "Patch applied safely.",
+      confidence: entry.confidence
+    });
+  }
+
+  for (const [filePath, next] of nextContents) {
+    try {
+      await fs.writeFile(filePath, next, "utf8");
+    } catch (error) {
+      const result = results.find((item) => item.filePath === filePath);
+      if (result) {
+        result.status = "conflict";
+        result.reason = error instanceof Error ? `Write failed during apply: ${error.message}` : "Write failed during apply.";
+        result.matchCount = null;
+        result.conflictKind = "write_failed";
+      }
+    }
+  }
+
+  return createPatchApplyResult({
+    traceId: input.traceId,
+    attempted,
+    results
+  });
 }
 
 export async function resumeSession(
@@ -1790,7 +2051,7 @@ export async function resumeSession(
 
   const attempt = findAttemptByTraceId(session, approval.traceId) ?? createAttempt(session, {
     trigger: "resume_apply",
-    reason: `Resume requested for ${compactPath(approval.targetFilePath)}.`,
+    reason: `Resume requested for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
     traceIds: [approval.traceId]
   });
   recordTimelineEvent(session, {
@@ -1798,7 +2059,8 @@ export async function resumeSession(
     summary: `Resume started for attempt ${attempt.attemptNumber}.`,
     payload: {
       approvalId: approval.id,
-      filePath: approval.targetFilePath
+      filePath: approval.targetFilePath,
+      fileCount: approval.patchFileCount
     },
     traceIds: [approval.traceId],
     attemptNumber: attempt.attemptNumber
@@ -1894,23 +2156,12 @@ export async function resumeSession(
     };
   }
 
-  if (!isPathInsideRepo(session.repoPath, approval.targetFilePath)) {
-    return await buildRuntimeErrorResponse(session, {
-      message: "Target file path is outside repo boundary.",
-      reason: "Resume failed because target file path was outside repo boundary.",
-      approval,
-      attemptNumber: attempt.attemptNumber,
-      traceIds: [approval.traceId],
-      verificationPolicy,
-      retryReasonKind: "insufficient_context"
-    });
-  }
-
   const patch = approval.patchPreview;
-  if (!patch.beforeSnippet || typeof patch.beforeSnippet !== "string") {
+  const patchEntries = getPatchEntries(patch);
+  if (patchEntries.length === 0) {
     return await buildRuntimeErrorResponse(session, {
-      message: "Patch preview beforeSnippet is invalid for apply.",
-      reason: "Resume failed because patch preview beforeSnippet was invalid.",
+      message: "Patch preview did not contain any file patches for apply.",
+      reason: "Resume failed because patch preview did not contain any file patches.",
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
@@ -1918,52 +2169,28 @@ export async function resumeSession(
       retryReasonKind: "weak_patch_proposal"
     });
   }
-
-  let current = "";
-  try {
-    current = await fs.readFile(approval.targetFilePath, "utf8");
-  } catch (error) {
-    return await buildRuntimeErrorResponse(session, {
-      message: "Target file could not be read for apply.",
-      reason: error instanceof Error ? `Read failed during resume apply: ${error.message}` : "Read failed during resume apply.",
-      approval,
-      attemptNumber: attempt.attemptNumber,
-      traceIds: [approval.traceId],
-      verificationPolicy,
-      retryReasonKind: "insufficient_context"
-    });
-  }
-
-  const occurrences = countOccurrences(current, patch.beforeSnippet);
-  if (occurrences !== 1) {
-    return await buildRuntimeErrorResponse(session, {
-      message: "Safe apply failed: beforeSnippet must match exactly once.",
-      reason: "Resume failed because beforeSnippet did not match exactly once.",
-      approval,
-      attemptNumber: attempt.attemptNumber,
-      traceIds: [approval.traceId],
-      verificationPolicy,
-      retryReasonKind: "weak_patch_proposal"
-    });
-  }
-
-  const next = current.replace(patch.beforeSnippet, patch.afterSnippet);
   console.info("[session] apply patch attempt", {
     sessionId: session.id,
-    filePath: approval.targetFilePath,
+    fileCount: patchEntries.length,
     traceId: approval.traceId
   });
-  try {
-    await fs.writeFile(approval.targetFilePath, next, "utf8");
-  } catch (error) {
+  const patchApplyResult = await applyPatchPreviewSafely({
+    repoPath: session.repoPath,
+    patchPreview: patch,
+    traceId: approval.traceId
+  });
+  updateLatestPatchApplyResult(session, patchApplyResult);
+
+  if (patchApplyResult.filesApplied.length === 0) {
     return await buildRuntimeErrorResponse(session, {
-      message: "Patch preview could not be written to disk.",
-      reason: error instanceof Error ? `Write failed during resume apply: ${error.message}` : "Write failed during resume apply.",
+      message: "Safe apply refused every proposed file patch.",
+      reason: patchApplyResult.summary,
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
       verificationPolicy,
-      retryReasonKind: "weak_patch_proposal"
+      retryReasonKind: "weak_patch_proposal",
+      patchApplyResult
     });
   }
 
@@ -1973,15 +2200,19 @@ export async function resumeSession(
   session.updatedAt = approval.decidedAt;
   console.info("[session] apply patch outcome", {
     sessionId: session.id,
-    filePath: approval.targetFilePath,
-    success: true
+    fileCount: patchApplyResult.filesApplied.length,
+    skippedCount: patchApplyResult.filesSkipped.length,
+    partial: patchApplyResult.partial
   });
   recordTimelineEvent(session, {
     type: "patch_applied",
-    summary: `Applied patch to ${compactPath(approval.targetFilePath)}.`,
+    summary: patchApplyResult.summary,
     payload: {
       approvalId: approval.id,
-      filePath: approval.targetFilePath
+      filePath: approval.targetFilePath,
+      filesApplied: patchApplyResult.filesApplied.length,
+      filesSkipped: patchApplyResult.filesSkipped.length,
+      partial: patchApplyResult.partial
     },
     traceIds: [approval.traceId],
     attemptNumber: attempt.attemptNumber
@@ -2294,7 +2525,7 @@ export async function resumeSession(
 
   updateAttempt(session, attempt.attemptNumber, {
     status: unifiedVerification.overallStatus === "fail" ? "failed" : "applied",
-    outcome: `Patch applied; verification ${unifiedVerification.overallStatus}.`,
+    outcome: `${patchApplyResult.summary} Verification ${unifiedVerification.overallStatus}.`,
     completedAt: nowIso(),
     traceIds: uniqueStrings([
       approval.traceId,
@@ -2313,6 +2544,7 @@ export async function resumeSession(
         ...session.latestResult,
         workflowProfile,
         verificationPolicy,
+        patchApplyResult,
         verificationResult,
         browserVerificationResult,
         unifiedVerification,
@@ -2355,7 +2587,7 @@ export async function resumeSession(
   return {
     session,
     applied: true,
-    message: `Patch preview applied; ${commandMessage}; ${browserMessage}.`,
+    message: `${patchApplyResult.summary} ${commandMessage}; ${browserMessage}.`,
     verificationResult,
     browserVerificationResult,
     unifiedVerification
