@@ -340,6 +340,149 @@ test("session repreview endpoint only regenerates unresolved files once", async 
   }
 });
 
+test("session remediation endpoints support file-scoped reapproval and apply", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-remediation-apply-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const z = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile, helperFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    if (callCount === 2) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "Prepared 2 file patches.",
+            confidence: 0.8,
+            filePatches: [
+              {
+                filePath: entryFile,
+                beforeSnippet: "const z = 1;\n",
+                afterSnippet: "const z = 2;\n",
+                rationale: "Update entry.",
+                confidence: 0.8
+              },
+              {
+                filePath: helperFile,
+                beforeSnippet: "export const helper = 1;\n",
+                afterSnippet: "export const helper = 2;\n",
+                rationale: "Update helper.",
+                confidence: 0.8
+              }
+            ]
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          summary: "Prepared 1 focused file patch.",
+          confidence: 0.82,
+          filePatches: [
+            {
+              filePath: helperFile,
+              beforeSnippet: "export const helper = 9;\n",
+              afterSnippet: "export const helper = 2;\n",
+              rationale: "Retry helper only.",
+              confidence: 0.82
+            }
+          ]
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+    });
+    const body = planned.json() as any;
+    const sessionId = body.sessionId as string;
+
+    await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${body.pendingApproval.id}`,
+      payload: { decision: "approve" }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {}
+    });
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/repreview`,
+      payload: {}
+    });
+
+    const requestApproval = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/remediation/reapproval`,
+      payload: { filePath: helperFile }
+    });
+    assert.equal(requestApproval.statusCode, 200);
+    const requestApprovalBody = requestApproval.json() as any;
+    assert.equal(requestApprovalBody.approval?.action, "write_file_remediation");
+    assert.equal(requestApprovalBody.approval?.scope, "remediation_file");
+    assert.equal(requestApprovalBody.remediationFiles[0]?.followUp?.approval?.status, "pending");
+
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${requestApprovalBody.approval.id}`,
+      payload: { decision: "approve" }
+    });
+
+    const apply = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/remediation/apply`,
+      payload: { filePath: helperFile }
+    });
+    assert.equal(apply.statusCode, 200);
+    const applyBody = apply.json() as any;
+    assert.equal(applyBody.applyOutcome?.status, "applied");
+    assert.deepEqual(applyBody.remediation?.unresolvedFiles, []);
+    assert.equal(applyBody.remediationFiles[0]?.followUp?.approval?.status, "applied");
+    assert.equal(applyBody.remediationFiles[0]?.followUp?.applyOutcome?.status, "applied");
+    assert.equal((await fs.readFile(entryFile, "utf8")).includes("const z = 2;"), true);
+    assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 2;\n");
+
+    const secondApply = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/remediation/apply`,
+      payload: { filePath: helperFile }
+    });
+    assert.equal(secondApply.statusCode, 409);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
 test("session history endpoints expose timeline and attempts", async () => {
   const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-history-"));
   const entryFile = path.join(repoPath, "entry.ts");

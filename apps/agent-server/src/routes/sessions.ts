@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import { generatePatchPreview } from "@synthex/executor";
 import { LMStudioClient } from "@synthex/lmstudio";
 import {
+  applyRemediationFile,
   createOrContinueSession,
   decideApproval,
   getSession,
@@ -15,6 +16,7 @@ import {
   getSessionTimeline,
   listPendingApprovals,
   recordRePreviewResult,
+  requestRemediationApproval,
   resumeSession
 } from "../services/session-service.js";
 
@@ -45,6 +47,10 @@ const resumeSchema = z.object({
     timeoutMs: z.number().int().positive().max(60_000).optional(),
     maxContentChars: z.number().int().positive().max(100_000).optional()
   }).optional()
+});
+
+const remediationFileSchema = z.object({
+  filePath: z.string().min(1)
 });
 
 function createModelClient(): LMStudioClient {
@@ -399,6 +405,64 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         attempts: []
       }
     });
+  });
+
+  app.post("/sessions/:sessionId/remediation/reapproval", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const body = remediationFileSchema.parse(request.body ?? {});
+    try {
+      const { session, approval } = requestRemediationApproval(params.sessionId, { filePath: body.filePath });
+      const latestResult = flattenLatestResult(session.latestResult);
+      return reply.send({
+        sessionId: session.id,
+        status: session.status,
+        message: `Requested file-scoped approval for ${body.filePath}.`,
+        approval,
+        remediation: session.latestResult?.remediation ?? null,
+        remediationSummary: session.latestResult?.remediation?.summary ?? null,
+        remediationFiles: session.latestResult?.remediation?.remediationFiles ?? [],
+        rePreviewResult: session.latestResult?.rePreviewResult ?? null,
+        latestResult,
+        pendingApprovals: listPendingApprovals(session.id),
+        recentHistory: session.latestResult?.recentHistory ?? {
+          timeline: [],
+          attempts: []
+        }
+      });
+    } catch (error) {
+      return reply.status(409).send({
+        error: error instanceof Error ? error.message : "Failed to request remediation approval."
+      });
+    }
+  });
+
+  app.post("/sessions/:sessionId/remediation/apply", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const body = remediationFileSchema.parse(request.body ?? {});
+    try {
+      const applied = await applyRemediationFile(params.sessionId, { filePath: body.filePath });
+      const latestResult = flattenLatestResult(applied.session.latestResult);
+      return reply.send({
+        sessionId: applied.session.id,
+        status: applied.session.status,
+        message: applied.applyOutcome.summary,
+        applyOutcome: applied.applyOutcome,
+        remediation: applied.session.latestResult?.remediation ?? null,
+        remediationSummary: applied.session.latestResult?.remediation?.summary ?? null,
+        remediationFiles: applied.session.latestResult?.remediation?.remediationFiles ?? [],
+        rePreviewResult: applied.session.latestResult?.rePreviewResult ?? null,
+        latestResult,
+        pendingApprovals: listPendingApprovals(applied.session.id),
+        recentHistory: applied.session.latestResult?.recentHistory ?? {
+          timeline: [],
+          attempts: []
+        }
+      });
+    } catch (error) {
+      return reply.status(409).send({
+        error: error instanceof Error ? error.message : "Failed to apply focused remediation patch."
+      });
+    }
   });
 
   app.get("/sessions/recovery/status", async (_request, reply) => {

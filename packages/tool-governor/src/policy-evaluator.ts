@@ -37,6 +37,16 @@ export function evaluatePolicy(input: PolicyInput): PolicyDecision {
     };
   }
 
+  if (input.action.startsWith("write_file_remediation:")) {
+    return {
+      action: input.action,
+      risk: input.risk,
+      result: "requires-approval",
+      requiresApproval: true,
+      reason: "file-scoped remediation apply requires explicit approval."
+    };
+  }
+
   if (input.action === "write_file") {
     return {
       action: input.action,

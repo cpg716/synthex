@@ -92,3 +92,51 @@ export interface PatchRePreviewResult {
   traceId: string;
   source: "patch-repreview-v1";
 }
+
+export type PatchRemediationApprovalStatus =
+  | "not_requested"
+  | "pending"
+  | "approved"
+  | "denied"
+  | "cancelled"
+  | "applied";
+
+export interface PatchRemediationApprovalState {
+  approvalId: string | null;
+  status: PatchRemediationApprovalStatus;
+  allowed: boolean;
+  action: "write_file_remediation";
+  summary: string;
+  source: "patch-remediation-approval-v1";
+}
+
+export interface PatchRemediationApplyOutcome {
+  filePath: string;
+  status: "applied" | "skipped" | "conflict" | "blocked";
+  summary: string;
+  reason: string;
+  confidence: number | null;
+  conflictKind?: PatchApplyConflictKind;
+  traceId: string;
+  source: "patch-remediation-apply-v1";
+}
+
+export interface PatchRemediationFollowUp {
+  filePath: string;
+  sourcePatch: FilePatchPreviewEntry | null;
+  approval: PatchRemediationApprovalState;
+  secondApplyAllowed: boolean;
+  applyOutcome: PatchRemediationApplyOutcome | null;
+  rationale: string;
+}
+
+export interface PatchRemediationFile {
+  filePath: string;
+  conflictKind: PatchApplyConflictKind | null;
+  refusalReason: string;
+  explanation: string;
+  suggestedNextStep: string;
+  rePreviewAllowed: boolean;
+  evidenceSummary?: string;
+  followUp: PatchRemediationFollowUp;
+}

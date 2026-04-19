@@ -307,6 +307,7 @@ export interface PatchRemediationFileShape {
   suggestedNextStep: string;
   rePreviewAllowed: boolean;
   evidenceSummary?: string;
+  followUp: PatchRemediationFollowUpShape;
 }
 
 export interface PatchRemediationSummaryShape {
@@ -327,6 +328,48 @@ export interface PatchRePreviewResultShape {
   source: "patch-repreview-v1";
 }
 
+export interface PatchRemediationApprovalStateShape {
+  approvalId: string | null;
+  status: "not_requested" | "pending" | "approved" | "denied" | "cancelled" | "applied";
+  allowed: boolean;
+  action: "write_file_remediation";
+  summary: string;
+  source: "patch-remediation-approval-v1";
+}
+
+export interface PatchRemediationApplyOutcomeShape {
+  filePath: string;
+  status: "applied" | "skipped" | "conflict" | "blocked";
+  summary: string;
+  reason: string;
+  confidence: number | null;
+  conflictKind?: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+  traceId: string;
+  source: "patch-remediation-apply-v1";
+}
+
+export interface PatchRemediationFollowUpShape {
+  filePath: string;
+  sourcePatch: {
+    filePath: string;
+    beforeSnippet: string;
+    afterSnippet: string;
+    rationale: string;
+    confidence: number;
+    diffMetadata?: {
+      beforeLength: number;
+      afterLength: number;
+      beforeLines: number;
+      afterLines: number;
+      lineDelta: number;
+    };
+  } | null;
+  approval: PatchRemediationApprovalStateShape;
+  secondApplyAllowed: boolean;
+  applyOutcome: PatchRemediationApplyOutcomeShape | null;
+  rationale: string;
+}
+
 export interface ToolDecisionShape {
   traceId: string;
   action: string;
@@ -345,7 +388,7 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation" | "remediation_reapproval" | "remediation_second_apply";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
@@ -408,13 +451,15 @@ export interface BrowserVerificationShape {
 
 export interface PendingApprovalShape {
   id: string;
-  action: "write_file";
+  action: "write_file" | "write_file_remediation";
+  scope?: "session_patch" | "remediation_file";
   status: "pending" | "approved" | "denied" | "cancelled" | "applied";
   reason: string;
   traceId: string;
   targetFilePath: string;
   targetFilePaths?: string[];
   patchFileCount?: number;
+  remediationFilePath?: string;
   createdAt: string;
 }
 
@@ -436,6 +481,7 @@ export interface SessionTimelineEventShape {
     | "patch_applied"
     | "remediation_suggested"
     | "repreview_generated"
+    | "remediation_apply_started"
     | "terminal_verification_run"
     | "browser_verification_run"
     | "verification_result_aggregated"

@@ -1,10 +1,13 @@
 import { useState } from "react";
 import {
+  applyRemediationPreview,
   decideApproval,
+  getSessionResult,
   getSessionAttempts,
   getSessionTimeline,
   listPendingApprovals,
   rePreviewUnresolved,
+  requestRemediationReapproval,
   requestPlan,
   resumeSession
 } from "./api/client";
@@ -63,6 +66,18 @@ export default function App() {
     setPendingApprovals(approvals.pendingApprovals);
   }
 
+  async function refreshLatestResult() {
+    if (!sessionId) {
+      return;
+    }
+    const latest = await getSessionResult(sessionId);
+    if (latest.latestResult) {
+      setResult(latest.latestResult);
+    }
+    setTimeline(latest.recentHistory?.timeline ?? []);
+    setAttempts(latest.recentHistory?.attempts ?? []);
+  }
+
   async function refreshHistory() {
     if (!sessionId) {
       return;
@@ -81,6 +96,7 @@ export default function App() {
     }
     await decideApproval(sessionId, approvalId, decision);
     await refreshApprovals();
+    await refreshLatestResult();
   }
 
   async function onResume() {
@@ -114,6 +130,36 @@ export default function App() {
     if (response.latestResult) {
       setResult(response.latestResult);
     }
+    setTimeline(response.recentHistory?.timeline ?? []);
+    setAttempts(response.recentHistory?.attempts ?? []);
+    await refreshHistory();
+  }
+
+  async function onRequestRemediationApproval(filePath: string) {
+    if (!sessionId) {
+      return;
+    }
+    const response = await requestRemediationReapproval(sessionId, filePath);
+    setResumeMessage(response.message);
+    if (response.latestResult) {
+      setResult(response.latestResult);
+    }
+    setPendingApprovals(response.pendingApprovals as any[]);
+    setTimeline(response.recentHistory?.timeline ?? []);
+    setAttempts(response.recentHistory?.attempts ?? []);
+    await refreshHistory();
+  }
+
+  async function onApplyRemediationFile(filePath: string) {
+    if (!sessionId) {
+      return;
+    }
+    const response = await applyRemediationPreview(sessionId, filePath);
+    setResumeMessage(response.message);
+    if (response.latestResult) {
+      setResult(response.latestResult);
+    }
+    setPendingApprovals(response.pendingApprovals as any[]);
     setTimeline(response.recentHistory?.timeline ?? []);
     setAttempts(response.recentHistory?.attempts ?? []);
     await refreshHistory();
@@ -170,7 +216,11 @@ export default function App() {
           <h2>Pending Approvals</h2>
           <pre>{JSON.stringify(pendingApprovals, null, 2)}</pre>
           {pendingApprovals.map((approval) => (
-            <p key={`${approval.id}-scope`}><strong>Scope:</strong> {approval.patchFileCount ?? approval.targetFilePaths?.length ?? 1} file(s)</p>
+            <p key={`${approval.id}-scope`}>
+              <strong>Scope:</strong> {approval.patchFileCount ?? approval.targetFilePaths?.length ?? 1} file(s)
+              {" · "}
+              <strong>Kind:</strong> {approval.scope ?? "session_patch"}
+            </p>
           ))}
           {pendingApprovals.map((approval) => (
             <div key={approval.id} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -368,7 +418,36 @@ export default function App() {
                       <p><strong>Explanation:</strong> {item.explanation}</p>
                       <p><strong>Next Step:</strong> {item.suggestedNextStep}</p>
                       <p><strong>Re-preview Allowed:</strong> {item.rePreviewAllowed ? "yes" : "no"}</p>
+                      <p><strong>Focused Patch:</strong> {item.followUp?.sourcePatch ? "available" : "missing"}</p>
+                      <p><strong>Approval State:</strong> {item.followUp?.approval?.status ?? "unknown"}</p>
+                      <p><strong>Approval Summary:</strong> {item.followUp?.approval?.summary ?? "none"}</p>
+                      <p><strong>Second Apply Allowed:</strong> {item.followUp?.secondApplyAllowed ? "yes" : "no"}</p>
+                      <p><strong>Follow-up Rationale:</strong> {item.followUp?.rationale ?? "none"}</p>
                       {item.evidenceSummary && <p><strong>Evidence:</strong> {item.evidenceSummary}</p>}
+                      {item.followUp?.sourcePatch && (
+                        <div>
+                          <p><strong>Focused Patch Preview</strong></p>
+                          <pre>{JSON.stringify(item.followUp.sourcePatch, null, 2)}</pre>
+                        </div>
+                      )}
+                      {item.followUp?.applyOutcome && (
+                        <div>
+                          <p><strong>Second Apply Outcome:</strong> {item.followUp.applyOutcome.summary}</p>
+                          <pre>{JSON.stringify(item.followUp.applyOutcome, null, 2)}</pre>
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        {item.followUp?.approval?.status === "not_requested" && item.followUp?.approval?.allowed && (
+                          <button type="button" onClick={() => onRequestRemediationApproval(item.filePath)}>
+                            Request File Approval
+                          </button>
+                        )}
+                        {item.followUp?.secondApplyAllowed && (
+                          <button type="button" onClick={() => onApplyRemediationFile(item.filePath)}>
+                            Apply Focused File
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

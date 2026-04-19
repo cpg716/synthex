@@ -297,6 +297,36 @@ test("mapPlanResponseToZed maps localization summaries", () => {
 });
 
 test("mapResumeResponseToZed maps multi-file apply results", () => {
+  const remediationFile = {
+    filePath: "/repo/b.ts",
+    conflictKind: "missing_anchor" as const,
+    refusalReason: "beforeSnippet anchor was not found in the target file.",
+    explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
+    suggestedNextStep: "Apply the approved focused re-preview patch for this file.",
+    rePreviewAllowed: false,
+    evidenceSummary: "anchor matches=0; preview confidence=0.80",
+    followUp: {
+      filePath: "/repo/b.ts",
+      sourcePatch: {
+        filePath: "/repo/b.ts",
+        beforeSnippet: "x",
+        afterSnippet: "y",
+        rationale: "Retry B only.",
+        confidence: 0.8
+      },
+      approval: {
+        approvalId: "approval-remediation",
+        status: "approved" as const,
+        allowed: true,
+        action: "write_file_remediation" as const,
+        summary: "Focused remediation patch approved and ready for a file-scoped apply.",
+        source: "patch-remediation-approval-v1" as const
+      },
+      secondApplyAllowed: true,
+      applyOutcome: null,
+      rationale: "This file has an approved focused patch and can be applied without reopening the original patch set."
+    }
+  };
   const patchApplyResult = {
     filesAttempted: ["/repo/a.ts", "/repo/b.ts"],
     filesApplied: ["/repo/a.ts"],
@@ -341,29 +371,13 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
       filesApplied: ["/repo/a.ts"],
       unresolvedFiles: ["/repo/b.ts"],
       summary: "/repo/b.ts still needs attention after safe apply.",
-      remediationFiles: [{
-        filePath: "/repo/b.ts",
-        conflictKind: "missing_anchor",
-        refusalReason: "beforeSnippet anchor was not found in the target file.",
-        explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
-        suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
-        rePreviewAllowed: true,
-        evidenceSummary: "anchor matches=0; preview confidence=0.80"
-      }],
+      remediationFiles: [remediationFile],
       rePreviewAvailable: false,
       rePreviewReason: "Focused re-preview already generated for the unresolved files.",
       source: "patch-remediation-v1"
     },
     remediationSummary: "/repo/b.ts still needs attention after safe apply.",
-    remediationFiles: [{
-      filePath: "/repo/b.ts",
-      conflictKind: "missing_anchor",
-      refusalReason: "beforeSnippet anchor was not found in the target file.",
-      explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
-      suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
-      rePreviewAllowed: true,
-      evidenceSummary: "anchor matches=0; preview confidence=0.80"
-    }],
+    remediationFiles: [remediationFile],
     rePreviewAvailable: false,
     rePreviewResult: {
       targetFilePaths: ["/repo/b.ts"],
@@ -440,29 +454,13 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
         filesApplied: ["/repo/a.ts"],
         unresolvedFiles: ["/repo/b.ts"],
         summary: "/repo/b.ts still needs attention after safe apply.",
-        remediationFiles: [{
-          filePath: "/repo/b.ts",
-          conflictKind: "missing_anchor",
-          refusalReason: "beforeSnippet anchor was not found in the target file.",
-          explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
-          suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
-          rePreviewAllowed: true,
-          evidenceSummary: "anchor matches=0; preview confidence=0.80"
-        }],
+        remediationFiles: [remediationFile],
         rePreviewAvailable: false,
         rePreviewReason: "Focused re-preview already generated for the unresolved files.",
         source: "patch-remediation-v1"
       },
       remediationSummary: "/repo/b.ts still needs attention after safe apply.",
-      remediationFiles: [{
-        filePath: "/repo/b.ts",
-        conflictKind: "missing_anchor",
-        refusalReason: "beforeSnippet anchor was not found in the target file.",
-        explanation: "The preview anchor no longer matches the file on disk, so apply was refused safely.",
-        suggestedNextStep: "Generate a focused re-preview against the current file contents before applying again.",
-        rePreviewAllowed: true,
-        evidenceSummary: "anchor matches=0; preview confidence=0.80"
-      }],
+      remediationFiles: [remediationFile],
       rePreviewAvailable: false,
       rePreviewResult: {
         targetFilePaths: ["/repo/b.ts"],
@@ -504,6 +502,8 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
   assert.deepEqual(mapped.patchApplyResult?.filesApplied, ["/repo/a.ts"]);
   assert.equal(mapped.remediationSummary, "/repo/b.ts still needs attention after safe apply.");
   assert.equal(mapped.rePreviewResult?.targetFilePaths[0], "/repo/b.ts");
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.approval.status, "approved");
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.secondApplyAllowed, true);
   assert.equal(mapped.latest?.patchPreview?.filePatches?.length, 2);
   assert.equal(mapped.latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
   assert.equal(mapped.latest?.rePreviewResult?.patchPreview.filePatches?.length, 1);

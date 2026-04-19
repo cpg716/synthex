@@ -199,6 +199,43 @@ export interface PlanResponse {
       suggestedNextStep: string;
       rePreviewAllowed: boolean;
       evidenceSummary?: string;
+      followUp: {
+        filePath: string;
+        sourcePatch: {
+          filePath: string;
+          beforeSnippet: string;
+          afterSnippet: string;
+          rationale: string;
+          confidence: number;
+          diffMetadata?: {
+            beforeLength: number;
+            afterLength: number;
+            beforeLines: number;
+            afterLines: number;
+            lineDelta: number;
+          };
+        } | null;
+        approval: {
+          approvalId: string | null;
+          status: "not_requested" | "pending" | "approved" | "denied" | "cancelled" | "applied";
+          allowed: boolean;
+          action: "write_file_remediation";
+          summary: string;
+          source: "patch-remediation-approval-v1";
+        };
+        secondApplyAllowed: boolean;
+        applyOutcome: {
+          filePath: string;
+          status: "applied" | "skipped" | "conflict" | "blocked";
+          summary: string;
+          reason: string;
+          confidence: number | null;
+          conflictKind?: "outside_repo" | "invalid_anchor" | "missing_anchor" | "ambiguous_anchor" | "duplicate_target" | "read_failed" | "write_failed" | "low_confidence";
+          traceId: string;
+          source: "patch-remediation-apply-v1";
+        } | null;
+        rationale: string;
+      };
     }>;
     rePreviewAvailable: boolean;
     rePreviewReason: string | null;
@@ -359,13 +396,15 @@ export interface PlanResponse {
   }>;
   pendingApproval?: {
     id: string;
-    action: "write_file";
+    action: "write_file" | "write_file_remediation";
+    scope?: "session_patch" | "remediation_file";
     status: "pending" | "approved" | "denied" | "cancelled" | "applied";
     reason: string;
     traceId: string;
     targetFilePath: string;
     targetFilePaths?: string[];
     patchFileCount?: number;
+    remediationFilePath?: string;
     createdAt: string;
   } | null;
   recentHistory?: {
@@ -392,6 +431,7 @@ export interface SessionTimelineEvent {
     | "patch_applied"
     | "remediation_suggested"
     | "repreview_generated"
+    | "remediation_apply_started"
     | "terminal_verification_run"
     | "browser_verification_run"
     | "verification_result_aggregated"
@@ -459,11 +499,13 @@ export interface SessionApprovalsResponse {
   status: string;
   pendingApprovals: Array<{
     id: string;
-    action: "write_file";
+    action: "write_file" | "write_file_remediation";
+    scope?: "session_patch" | "remediation_file";
     status: "pending" | "approved" | "denied" | "cancelled" | "applied";
     reason: string;
     traceId: string;
     targetFilePath: string;
+    remediationFilePath?: string;
     createdAt: string;
   }>;
 }
@@ -492,6 +534,32 @@ export async function decideApproval(
     throw new Error("Failed to decide approval");
   }
   return response.json() as Promise<{ status: string }>;
+}
+
+export async function getSessionResult(sessionId: string): Promise<{
+  sessionId: string;
+  status: string;
+  latestResult: PlanResponse | null;
+  pendingApprovals: Array<{ id: string }>;
+  recentHistory: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/result`);
+  if (!response.ok) {
+    throw new Error("Failed to load session result");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    latestResult: PlanResponse | null;
+    pendingApprovals: Array<{ id: string }>;
+    recentHistory: {
+      timeline: SessionTimelineEvent[];
+      attempts: SessionAttempt[];
+    };
+  }>;
 }
 
 export async function resumeSession(
@@ -585,6 +653,94 @@ export async function rePreviewUnresolved(sessionId: string): Promise<{
     rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
     patchApplyResult: PlanResponse["patchApplyResult"];
     latestResult: PlanResponse | null;
+    recentHistory: {
+      timeline: SessionTimelineEvent[];
+      attempts: SessionAttempt[];
+    };
+  }>;
+}
+
+export async function requestRemediationReapproval(sessionId: string, filePath: string): Promise<{
+  sessionId: string;
+  status: string;
+  message: string;
+  approval: NonNullable<PlanResponse["pendingApproval"]>;
+  remediation: PlanResponse["remediation"];
+  remediationSummary: string | null;
+  remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+  rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+  latestResult: PlanResponse | null;
+  pendingApprovals: Array<{ id: string }>;
+  recentHistory: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/remediation/reapproval`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ filePath })
+  });
+  if (!response.ok) {
+    throw new Error("Failed to request remediation approval");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    message: string;
+    approval: NonNullable<PlanResponse["pendingApproval"]>;
+    remediation: PlanResponse["remediation"];
+    remediationSummary: string | null;
+    remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+    rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+    latestResult: PlanResponse | null;
+    pendingApprovals: Array<{ id: string }>;
+    recentHistory: {
+      timeline: SessionTimelineEvent[];
+      attempts: SessionAttempt[];
+    };
+  }>;
+}
+
+export async function applyRemediationPreview(sessionId: string, filePath: string): Promise<{
+  sessionId: string;
+  status: string;
+  message: string;
+  applyOutcome: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["applyOutcome"]>;
+  remediation: PlanResponse["remediation"];
+  remediationSummary: string | null;
+  remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+  rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+  latestResult: PlanResponse | null;
+  pendingApprovals: Array<{ id: string }>;
+  recentHistory: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/remediation/apply`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ filePath })
+  });
+  if (!response.ok) {
+    throw new Error("Failed to apply remediation file");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    message: string;
+    applyOutcome: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["applyOutcome"]>;
+    remediation: PlanResponse["remediation"];
+    remediationSummary: string | null;
+    remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
+    rePreviewResult: NonNullable<PlanResponse["rePreviewResult"]> | null;
+    latestResult: PlanResponse | null;
+    pendingApprovals: Array<{ id: string }>;
     recentHistory: {
       timeline: SessionTimelineEvent[];
       attempts: SessionAttempt[];

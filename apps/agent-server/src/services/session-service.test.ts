@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import type { ControlModelDecisionSummary, FilePatchPreviewEntry, PatchPreview, TaskPlan } from "@synthex/shared";
 import {
+  applyRemediationFile,
   createOrContinueSession,
   decideApproval,
   getSessionAttempts,
@@ -13,6 +14,7 @@ import {
   getSessionTimeline,
   initializeSessionStore,
   listPendingApprovals,
+  requestRemediationApproval,
   recordRePreviewResult,
   recordPlanResult,
   resetSessionStoreForTests,
@@ -346,6 +348,156 @@ test("recordRePreviewResult stores a focused re-preview and closes availability"
   assert.equal(latest?.remediation?.rePreviewReason?.includes("already generated"), true);
   assert.equal(getSessionTimeline(updated.id).some((event) => event.type === "repreview_generated"), true);
   assert.equal(getSessionAttempts(updated.id).some((attempt) => attempt.trigger === "repreview_unresolved"), true);
+});
+
+test("requestRemediationApproval and applyRemediationFile complete a single unresolved file", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-apply-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-complete"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  const initialApproval = listPendingApprovals(session.id)[0]!;
+  await decideApproval(session.id, initialApproval.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-remediation-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  assert.equal(remediationApproval.action, "write_file_remediation");
+  assert.equal(remediationApproval.scope, "remediation_file");
+  await decideApproval(session.id, remediationApproval.id, "approve");
+
+  const applied = await applyRemediationFile(session.id, { filePath: helperFile });
+  assert.equal(applied.applyOutcome.status, "applied");
+  assert.equal((await fs.readFile(entryFile, "utf8")).includes("const x = 2;"), true);
+  assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 2;\n");
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.deepEqual(latest?.remediation?.unresolvedFiles, []);
+  assert.equal(latest?.remediation?.summary, "All previously unresolved files are now applied.");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.approval.status, "applied");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.applyOutcome?.status, "applied");
+  assert.equal(getSessionTimeline(session.id).some((event) => event.type === "remediation_apply_started"), true);
+  assert.equal(getSessionAttempts(session.id).some((attempt) => attempt.trigger === "remediation_reapproval"), true);
+});
+
+test("applyRemediationFile refuses safely when the focused anchor drifts again", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-refusal-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-refusal"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-remediation-refusal-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  await decideApproval(session.id, remediationApproval.id, "approve");
+  await fs.writeFile(helperFile, "export const helper = 11;\n", "utf8");
+
+  const applied = await applyRemediationFile(session.id, { filePath: helperFile });
+  assert.equal(applied.applyOutcome.status, "conflict");
+  assert.equal(applied.applyOutcome.reason.includes("beforeSnippet anchor was not found"), true);
+  assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 11;\n");
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.deepEqual(latest?.remediation?.unresolvedFiles, [helperFile]);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.applyOutcome?.status, "conflict");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.secondApplyAllowed, false);
 });
 
 test("multi-file apply refuses ambiguous anchors safely", async () => {

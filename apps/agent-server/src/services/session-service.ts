@@ -18,7 +18,10 @@ import type {
   ControlModelRetryStrategy,
   ControlModelTaskClassification,
   ExecutionTrace,
+  FilePatchPreviewEntry,
   PatchRePreviewResult,
+  PatchRemediationApplyOutcome,
+  PatchRemediationApprovalState,
   PatchRemediationSummary,
   PatchPreview,
   PatchApplyResult,
@@ -58,6 +61,7 @@ export type SessionEventType =
   | "patch_applied"
   | "remediation_suggested"
   | "repreview_generated"
+  | "remediation_apply_started"
   | "terminal_verification_run"
   | "browser_verification_run"
   | "verification_result_aggregated"
@@ -80,12 +84,14 @@ const MAX_SUMMARY_LENGTH = 220;
 const MAX_PAYLOAD_STRING_LENGTH = 140;
 const MAX_PAYLOAD_KEYS = 8;
 const MAX_REASON_LENGTH = 160;
-const SESSION_STORE_VERSION = 6;
+const SESSION_STORE_VERSION = 7;
 const MIN_APPLY_CONFIDENCE = 0.5;
 
 export interface PendingApproval {
   id: string;
-  action: "write_file";
+  action: "write_file" | "write_file_remediation";
+  scope: "session_patch" | "remediation_file";
+  governorActionKey?: string;
   status: ApprovalStatus;
   reason: string;
   traceId: string;
@@ -93,6 +99,7 @@ export interface PendingApproval {
   targetFilePaths: string[];
   patchFileCount: number;
   patchPreview: PatchPreview;
+  remediationFilePath?: string;
   createdAt: string;
   decidedAt?: string;
 }
@@ -252,7 +259,9 @@ const patchPreviewSchema = z.object({
 
 const pendingApprovalSchema = z.object({
   id: z.string(),
-  action: z.literal("write_file"),
+  action: z.enum(["write_file", "write_file_remediation"]),
+  scope: z.enum(["session_patch", "remediation_file"]).optional().default("session_patch"),
+  governorActionKey: z.string().optional(),
   status: z.enum(["pending", "approved", "denied", "cancelled", "applied"]),
   reason: z.string(),
   traceId: z.string(),
@@ -260,6 +269,7 @@ const pendingApprovalSchema = z.object({
   targetFilePaths: z.array(z.string()).optional().default([]),
   patchFileCount: z.number().optional().default(1),
   patchPreview: patchPreviewSchema,
+  remediationFilePath: z.string().optional(),
   createdAt: z.string(),
   decidedAt: z.string().optional()
 });
@@ -298,7 +308,38 @@ const patchRemediationSummarySchema = z.object({
     explanation: z.string(),
     suggestedNextStep: z.string(),
     rePreviewAllowed: z.boolean(),
-    evidenceSummary: z.string().optional()
+    evidenceSummary: z.string().optional(),
+    followUp: z.object({
+      filePath: z.string(),
+      sourcePatch: patchPreviewSchema.pick({
+        filePath: true,
+        beforeSnippet: true,
+        afterSnippet: true,
+        rationale: true,
+        confidence: true,
+        diffMetadata: true
+      }).nullable(),
+      approval: z.object({
+        approvalId: z.string().nullable(),
+        status: z.enum(["not_requested", "pending", "approved", "denied", "cancelled", "applied"]),
+        allowed: z.boolean(),
+        action: z.literal("write_file_remediation"),
+        summary: z.string(),
+        source: z.literal("patch-remediation-approval-v1")
+      }),
+      secondApplyAllowed: z.boolean(),
+      applyOutcome: z.object({
+        filePath: z.string(),
+        status: z.enum(["applied", "skipped", "conflict", "blocked"]),
+        summary: z.string(),
+        reason: z.string(),
+        confidence: z.number().nullable(),
+        conflictKind: z.enum(["outside_repo", "invalid_anchor", "missing_anchor", "ambiguous_anchor", "duplicate_target", "read_failed", "write_failed", "low_confidence"]).optional(),
+        traceId: z.string(),
+        source: z.literal("patch-remediation-apply-v1")
+      }).nullable(),
+      rationale: z.string()
+    }).optional()
   })),
   rePreviewAvailable: z.boolean(),
   rePreviewReason: z.string().nullable(),
@@ -331,6 +372,7 @@ const sessionTimelineEventSchema = z.object({
     "patch_applied",
     "remediation_suggested",
     "repreview_generated",
+    "remediation_apply_started",
     "terminal_verification_run",
     "browser_verification_run",
     "verification_result_aggregated",
@@ -468,7 +510,7 @@ const persistedSessionSchema = z.object({
 });
 
 const persistedStoreSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -533,6 +575,10 @@ function uniqueStrings(values: Array<string | undefined | null>): string[] {
         .map((value) => value.trim())
     )
   );
+}
+
+function getGovernorActionKey(approval: Pick<PendingApproval, "action" | "governorActionKey">): string {
+  return approval.governorActionKey || approval.action;
 }
 
 function compactPayload(payload: Record<string, unknown> | undefined): Record<string, string | number | boolean | null> {
@@ -755,6 +801,84 @@ function updateLatestRePreviewResult(
   }
 }
 
+function getRemediationPatchEntry(
+  rePreviewResult: PatchRePreviewResult | null | undefined,
+  filePath: string
+): FilePatchPreviewEntry | null {
+  const patchPreview = rePreviewResult?.patchPreview;
+  if (!patchPreview) {
+    return null;
+  }
+  const entries = getPatchEntries(patchPreview);
+  return entries.find((entry) => entry.filePath === filePath) ?? null;
+}
+
+function getRemediationApprovalForFile(
+  pendingApprovals: PendingApproval[],
+  filePath: string
+): PendingApproval | null {
+  const matches = pendingApprovals.filter(
+    (approval) => approval.scope === "remediation_file" && approval.remediationFilePath === filePath
+  );
+  return matches.at(-1) ?? null;
+}
+
+function describeRemediationApprovalState(input: {
+  approval: PendingApproval | null;
+  hasSourcePatch: boolean;
+  applyOutcome: PatchRemediationApplyOutcome | null;
+}): PatchRemediationApprovalState {
+  if (!input.hasSourcePatch) {
+    return {
+      approvalId: null,
+      status: "not_requested",
+      allowed: false,
+      action: "write_file_remediation",
+      summary: "Focused re-preview patch is not available for this file.",
+      source: "patch-remediation-approval-v1"
+    };
+  }
+
+  if (input.applyOutcome?.status === "applied") {
+    return {
+      approvalId: input.approval?.id ?? null,
+      status: "applied",
+      allowed: false,
+      action: "write_file_remediation",
+      summary: "Focused remediation patch already applied for this file.",
+      source: "patch-remediation-approval-v1"
+    };
+  }
+
+  if (!input.approval) {
+    return {
+      approvalId: null,
+      status: "not_requested",
+      allowed: true,
+      action: "write_file_remediation",
+      summary: "A file-scoped approval can be requested for this focused re-preview patch.",
+      source: "patch-remediation-approval-v1"
+    };
+  }
+
+  const summaryByStatus: Record<ApprovalStatus, string> = {
+    pending: "Awaiting approval for the focused remediation patch.",
+    approved: "Focused remediation patch approved and ready for a file-scoped apply.",
+    denied: "Focused remediation patch approval was denied for this file.",
+    cancelled: "Focused remediation patch approval was cancelled for this file.",
+    applied: "Focused remediation patch already applied for this file."
+  };
+
+  return {
+    approvalId: input.approval.id,
+    status: input.approval.status,
+    allowed: input.approval.status === "pending" || input.approval.status === "approved",
+    action: "write_file_remediation",
+    summary: summaryByStatus[input.approval.status],
+    source: "patch-remediation-approval-v1"
+  };
+}
+
 function describeRemediationConflict(conflictKind: PatchApplyResult["conflicts"][number]["kind"] | null): {
   explanation: string;
   nextStep: string;
@@ -822,52 +946,110 @@ function buildPatchRemediationSummary(input: {
   patchApplyResult: PatchApplyResult | null;
   patchPreview: PatchPreview | null;
   rePreviewResult?: PatchRePreviewResult | null;
+  pendingApprovals?: PendingApproval[];
+  previousRemediation?: PatchRemediationSummary | null;
 }): PatchRemediationSummary | null {
   if (!input.patchApplyResult) {
     return null;
   }
 
-  const unresolvedResults = input.patchApplyResult.results.filter((item) => item.status !== "applied");
-  if (unresolvedResults.length === 0) {
+  const baseUnresolvedResults = input.patchApplyResult.results.filter((item) => item.status !== "applied");
+  if (baseUnresolvedResults.length === 0) {
     return null;
   }
 
   const patchEntries = getPatchEntries(input.patchPreview);
   const patchEntriesByFile = new Map(patchEntries.map((entry) => [entry.filePath, entry] as const));
-  const remediationFiles = unresolvedResults.map((result) => {
+  const priorByFile = new Map(
+    (input.previousRemediation?.remediationFiles ?? []).map((item) => [item.filePath, item] as const)
+  );
+  const remediationFiles = baseUnresolvedResults.map((result) => {
     const entry = patchEntriesByFile.get(result.filePath);
     const details = describeRemediationConflict(result.conflictKind ?? null);
+    const prior = priorByFile.get(result.filePath);
+    const sourcePatch = getRemediationPatchEntry(input.rePreviewResult, result.filePath) ?? prior?.followUp?.sourcePatch ?? null;
+    const applyOutcome = prior?.followUp?.applyOutcome ?? null;
+    const approval = getRemediationApprovalForFile(input.pendingApprovals ?? [], result.filePath);
+    const approvalState = describeRemediationApprovalState({
+      approval,
+      hasSourcePatch: Boolean(sourcePatch),
+      applyOutcome
+    });
+    const secondApplyAllowed = approvalState.status === "approved" && applyOutcome === null && sourcePatch !== null;
     const evidenceBits = [
       result.matchCount !== null ? `anchor matches=${result.matchCount}` : null,
       entry ? `preview confidence=${entry.confidence.toFixed(2)}` : null,
-      entry?.rationale ? `preview rationale=${truncateText(entry.rationale, 80)}` : null
+      entry?.rationale ? `preview rationale=${truncateText(entry.rationale, 80)}` : null,
+      sourcePatch ? `focused preview confidence=${sourcePatch.confidence.toFixed(2)}` : null,
+      applyOutcome ? `second apply=${applyOutcome.status}` : null
     ].filter(Boolean);
+    const suggestedNextStep = applyOutcome?.status === "applied"
+      ? "No further remediation is needed for this file."
+      : !sourcePatch
+        ? details.nextStep
+        : secondApplyAllowed
+          ? "Apply the approved focused re-preview patch for this file."
+          : approvalState.status === "pending"
+            ? "Wait for the file-scoped approval decision before applying this focused patch."
+            : approvalState.status === "denied"
+              ? "Per-file approval was denied, so Synthex stopped without widening scope."
+              : approvalState.status === "cancelled"
+                ? "Request a new file-scoped approval only if this focused patch should still be applied."
+                : "Request file-scoped approval for this focused re-preview patch.";
+    const rationale = applyOutcome?.status === "applied"
+      ? "A focused remediation patch was applied safely for this unresolved file."
+      : secondApplyAllowed
+        ? "This file has an approved focused patch and can be applied without reopening the original patch set."
+        : approvalState.status === "pending"
+          ? "This file now has a focused remediation patch, but Synthex is waiting for a file-scoped approval."
+          : sourcePatch
+            ? "A focused remediation patch exists for this file, but it remains separately governed."
+            : "No focused remediation patch is available for this unresolved file yet.";
 
     return {
       filePath: result.filePath,
       conflictKind: result.conflictKind ?? null,
       refusalReason: result.reason,
-      explanation: details.explanation,
-      suggestedNextStep: details.nextStep,
-      rePreviewAllowed: details.rePreviewAllowed,
-      evidenceSummary: evidenceBits.length > 0 ? truncateText(evidenceBits.join("; "), MAX_SUMMARY_LENGTH) : undefined
+      explanation: applyOutcome?.status === "applied"
+        ? "The unresolved file was completed through the focused remediation apply path."
+        : details.explanation,
+      suggestedNextStep,
+      rePreviewAllowed: !input.rePreviewResult && details.rePreviewAllowed,
+      evidenceSummary: evidenceBits.length > 0 ? truncateText(evidenceBits.join("; "), MAX_SUMMARY_LENGTH) : undefined,
+      followUp: {
+        filePath: result.filePath,
+        sourcePatch,
+        approval: approvalState,
+        secondApplyAllowed,
+        applyOutcome,
+        rationale: truncateText(rationale, MAX_SUMMARY_LENGTH)
+      }
     };
   });
 
+  const resolvedRemediationFiles = remediationFiles
+    .filter((item) => item.followUp.applyOutcome?.status === "applied")
+    .map((item) => item.filePath);
+  const unresolvedFiles = remediationFiles
+    .filter((item) => item.followUp.applyOutcome?.status !== "applied")
+    .map((item) => item.filePath);
   const rePreviewAvailable = !input.rePreviewResult && remediationFiles.some((item) => item.rePreviewAllowed);
-  const unresolvedFiles = remediationFiles.map((item) => item.filePath);
-  const summary = unresolvedFiles.length === 1
-    ? `${compactPath(unresolvedFiles[0]!)} still needs attention after safe apply.`
-    : `${unresolvedFiles.length} files still need attention after safe apply.`;
+  const summary = unresolvedFiles.length === 0
+    ? "All previously unresolved files are now applied."
+    : unresolvedFiles.length === 1
+      ? `${compactPath(unresolvedFiles[0]!)} still needs attention after safe apply.`
+      : `${unresolvedFiles.length} files still need attention after safe apply.`;
 
   return {
-    filesApplied: input.patchApplyResult.filesApplied,
+    filesApplied: uniqueStrings([...input.patchApplyResult.filesApplied, ...resolvedRemediationFiles]),
     unresolvedFiles,
     summary,
     remediationFiles,
     rePreviewAvailable,
-    rePreviewReason: input.rePreviewResult
-      ? "Focused re-preview already generated for the unresolved files."
+    rePreviewReason: unresolvedFiles.length === 0
+      ? "All unresolved remediation files have been completed."
+      : input.rePreviewResult
+        ? "Focused re-preview already generated for the unresolved files."
       : rePreviewAvailable
         ? "Focused re-preview is available for unresolved files."
         : "Focused re-preview is not available for the unresolved files.",
@@ -1061,7 +1243,9 @@ async function buildRuntimeErrorResponse(
   const remediation = buildPatchRemediationSummary({
     patchApplyResult: input.patchApplyResult ?? session.latestResult?.patchApplyResult ?? null,
     patchPreview: session.latestResult?.patchPreview ?? null,
-    rePreviewResult: session.latestResult?.rePreviewResult ?? null
+    rePreviewResult: session.latestResult?.rePreviewResult ?? null,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: session.latestResult?.remediation ?? null
   });
   updateLatestRemediation(session, remediation);
   recordTimelineEvent(session, {
@@ -1188,11 +1372,13 @@ function snapshotSession(session: TaskSessionRecord): PersistedTaskSessionRecord
 
 function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
   const governor = new ToolGovernor();
-  const hasApprovedWrite = input.pendingApprovals.some(
-    (approval) => approval.action === "write_file" && (approval.status === "approved" || approval.status === "applied")
+  const approvedActions = uniqueStrings(
+    input.pendingApprovals
+      .filter((approval) => approval.status === "approved" || approval.status === "applied")
+      .map((approval) => approval.governorActionKey ?? approval.action)
   );
-  if (hasApprovedWrite) {
-    governor.rememberApproval(input.id, "write_file");
+  for (const action of approvedActions) {
+    governor.rememberApproval(input.id, action);
   }
   const classification = (input.latestResult?.classification ?? {
     workflow: input.selectedWorkflowProfile ?? "investigation",
@@ -1295,6 +1481,16 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
     attempts: input.attempts,
     governor
   };
+
+  if (session.latestResult) {
+    session.latestResult.remediation = buildPatchRemediationSummary({
+      patchApplyResult: session.latestResult.patchApplyResult,
+      patchPreview: session.latestResult.patchPreview,
+      rePreviewResult: session.latestResult.rePreviewResult,
+      pendingApprovals: session.pendingApprovals,
+      previousRemediation: session.latestResult.remediation
+    });
+  }
 
   syncLatestResultRecentHistory(session);
   return session;
@@ -1819,6 +2015,8 @@ export function recordPlanResult(
       const approval: PendingApproval = {
         id: createApprovalId(),
         action: "write_file",
+        scope: "session_patch",
+        governorActionKey: "write_file",
         status: "pending",
         reason: decision.reason,
         traceId: decision.traceId,
@@ -1904,11 +2102,11 @@ export async function decideApproval(
 
   if (decision === "approve") {
     approval.status = "approved";
-    session.status = "ready_to_resume";
-    session.governor.rememberApproval(session.id, approval.action);
+    session.status = approval.scope === "remediation_file" ? "active" : "ready_to_resume";
+    session.governor.rememberApproval(session.id, getGovernorActionKey(approval));
   } else if (decision === "deny") {
     approval.status = "denied";
-    session.status = "denied";
+    session.status = approval.scope === "remediation_file" ? "active" : "denied";
   } else {
     approval.status = "cancelled";
     session.status = "active";
@@ -1919,10 +2117,11 @@ export async function decideApproval(
   session.updatedAt = approval.decidedAt;
   recordTimelineEvent(session, {
     type: "approval_decided",
-    summary: `Approval ${decision}d for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
+    summary: `${approval.scope === "remediation_file" ? "Remediation approval" : "Approval"} ${decision}d for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
     payload: {
       approvalId: approval.id,
       decision,
+      scope: approval.scope,
       filePath: approval.targetFilePath,
       status: approval.status,
       fileCount: approval.patchFileCount
@@ -1972,10 +2171,20 @@ export async function decideApproval(
       reasonKind: "approval_denial"
     }));
   }
+  const refreshedRemediation = buildPatchRemediationSummary({
+    patchApplyResult: session.latestResult?.patchApplyResult ?? null,
+    patchPreview: session.latestResult?.patchPreview ?? null,
+    rePreviewResult: session.latestResult?.rePreviewResult ?? null,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: session.latestResult?.remediation ?? null
+  });
+  updateLatestRemediation(session, refreshedRemediation);
   updateAttempt(session, attempt?.attemptNumber, {
-    status: decision === "approve" ? "ready_to_resume" : "blocked",
+    status: decision === "approve"
+      ? (approval.scope === "remediation_file" ? "preview_only" : "ready_to_resume")
+      : "blocked",
     outcome: decision === "approve"
-      ? `Approval granted for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`
+      ? `${approval.scope === "remediation_file" ? "Remediation approval granted" : "Approval granted"} for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`
       : `${decision === "deny" ? "Approval denied" : "Approval cancelled"} for ${approval.patchFileCount > 1 ? `${approval.patchFileCount} files` : compactPath(approval.targetFilePath)}.`,
     traceIds: [approval.traceId],
     completedAt: decision === "approve" ? undefined : approval.decidedAt,
@@ -2039,6 +2248,21 @@ function summarizePatchScope(patchPreview: PatchPreview): string {
   return label;
 }
 
+function createSingleFilePatchPreview(entry: FilePatchPreviewEntry): PatchPreview {
+  return {
+    filePath: entry.filePath,
+    beforeSnippet: entry.beforeSnippet,
+    afterSnippet: entry.afterSnippet,
+    rationale: entry.rationale,
+    confidence: entry.confidence,
+    diffMetadata: entry.diffMetadata,
+    summary: `Prepared focused file patch for ${compactPath(entry.filePath)}.`,
+    fileCount: 1,
+    totalLineDelta: entry.diffMetadata?.lineDelta ?? 0,
+    filePatches: [entry]
+  };
+}
+
 function createPatchApplyResult(input: {
   traceId: string;
   attempted: string[];
@@ -2080,6 +2304,14 @@ export interface ResumeSessionInput {
 
 export interface RecordRePreviewResultInput {
   rePreviewResult: PatchRePreviewResult;
+}
+
+export interface RequestRemediationApprovalInput {
+  filePath: string;
+}
+
+export interface ApplyRemediationFileInput {
+  filePath: string;
 }
 
 async function applyPatchPreviewSafely(input: {
@@ -2228,7 +2460,9 @@ export function recordRePreviewResult(
   const remediation = buildPatchRemediationSummary({
     patchApplyResult: session.latestResult.patchApplyResult,
     patchPreview: session.latestResult.patchPreview,
-    rePreviewResult: input.rePreviewResult
+    rePreviewResult: input.rePreviewResult,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: session.latestResult.remediation
   });
 
   updateLatestRePreviewResult(session, input.rePreviewResult);
@@ -2274,6 +2508,270 @@ export function recordRePreviewResult(
   return session;
 }
 
+export function requestRemediationApproval(
+  sessionId: string,
+  input: RequestRemediationApprovalInput
+): { session: TaskSessionRecord; approval: PendingApproval } {
+  ensureSessionStoreInitialized();
+  const session = sessions.get(sessionId);
+  if (!session?.latestResult) {
+    throw new Error(`Session not found: ${sessionId}`);
+  }
+
+  const remediationFile = session.latestResult.remediation?.remediationFiles.find((item) => item.filePath === input.filePath);
+  if (!remediationFile) {
+    throw new Error(`Remediation file not found: ${input.filePath}`);
+  }
+  if (remediationFile.followUp.applyOutcome) {
+    throw new Error(`Focused remediation apply already attempted for ${input.filePath}.`);
+  }
+  const sourcePatch = remediationFile.followUp.sourcePatch;
+  if (!sourcePatch) {
+    throw new Error(`Focused re-preview patch not available for ${input.filePath}.`);
+  }
+  if (getRemediationApprovalForFile(session.pendingApprovals, input.filePath)) {
+    throw new Error(`Remediation approval already exists for ${input.filePath}.`);
+  }
+
+  const traceId = `trace-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-remediation-approval`;
+  const governorActionKey = `write_file_remediation:${path.resolve(input.filePath)}`;
+  const decision = session.governor.evaluateAction({
+    traceId,
+    sessionId: session.id,
+    action: governorActionKey
+  });
+  session.latestResult.executionTrace?.toolDecisions.push({
+    traceId: decision.traceId,
+    action: "write_file_remediation",
+    risk: decision.risk,
+    result: decision.result,
+    reason: decision.reason
+  });
+  if (decision.result !== "requires-approval") {
+    throw new Error(`Unexpected remediation approval policy result: ${decision.result}.`);
+  }
+
+  const approval: PendingApproval = {
+    id: createApprovalId(),
+    action: "write_file_remediation",
+    scope: "remediation_file",
+    governorActionKey,
+    status: "pending",
+    reason: decision.reason,
+    traceId,
+    targetFilePath: input.filePath,
+    targetFilePaths: [input.filePath],
+    patchFileCount: 1,
+    patchPreview: createSingleFilePatchPreview(sourcePatch),
+    remediationFilePath: input.filePath,
+    createdAt: nowIso()
+  };
+  session.pendingApprovals.push(approval);
+  session.status = "awaiting_approval";
+  session.latestResult.executionTrace?.controlModelDecisions.push({
+    stage: "remediation_reapproval",
+    selectedWorkflow: session.latestResult.workflowProfile.name,
+    summary: `Requested file-scoped approval for ${compactPath(input.filePath)}.`,
+    rationale: [remediationFile.followUp.rationale]
+  });
+
+  const attempt = createAttempt(session, {
+    trigger: "remediation_reapproval",
+    reason: `File-scoped approval requested for ${compactPath(input.filePath)}.`,
+    traceIds: [traceId]
+  });
+  recordTimelineEvent(session, {
+    type: "approval_requested",
+    summary: `Remediation approval requested for ${compactPath(input.filePath)}.`,
+    payload: {
+      approvalId: approval.id,
+      scope: approval.scope,
+      filePath: approval.targetFilePath,
+      action: approval.action
+    },
+    traceIds: [traceId],
+    attemptNumber: attempt.attemptNumber
+  });
+  updateAttempt(session, attempt.attemptNumber, {
+    status: "awaiting_approval",
+    outcome: `Awaiting file-scoped approval for ${compactPath(input.filePath)}.`,
+    traceIds: [traceId],
+    remediationSummary: session.latestResult.remediation?.summary,
+    rePreviewSummary: session.latestResult.rePreviewResult?.summary
+  });
+
+  const remediation = buildPatchRemediationSummary({
+    patchApplyResult: session.latestResult.patchApplyResult,
+    patchPreview: session.latestResult.patchPreview,
+    rePreviewResult: session.latestResult.rePreviewResult,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: session.latestResult.remediation
+  });
+  updateLatestRemediation(session, remediation);
+  session.updatedAt = nowIso();
+  syncLatestResultRecentHistory(session);
+  persistSessions("remediation-approval-requested");
+  return { session, approval };
+}
+
+export async function applyRemediationFile(
+  sessionId: string,
+  input: ApplyRemediationFileInput
+): Promise<{
+  session: TaskSessionRecord;
+  applyOutcome: PatchRemediationApplyOutcome;
+}> {
+  ensureSessionStoreInitialized();
+  const session = sessions.get(sessionId);
+  if (!session?.latestResult) {
+    throw new Error(`Session not found: ${sessionId}`);
+  }
+
+  const remediationFile = session.latestResult.remediation?.remediationFiles.find((item) => item.filePath === input.filePath);
+  if (!remediationFile) {
+    throw new Error(`Remediation file not found: ${input.filePath}`);
+  }
+  if (!remediationFile.followUp.sourcePatch) {
+    throw new Error(`Focused re-preview patch not available for ${input.filePath}.`);
+  }
+  if (!remediationFile.followUp.secondApplyAllowed) {
+    throw new Error(`Focused remediation apply is not available for ${input.filePath}.`);
+  }
+
+  const approval = getRemediationApprovalForFile(session.pendingApprovals, input.filePath);
+  if (!approval || approval.status !== "approved") {
+    throw new Error(`Approved remediation file action not found for ${input.filePath}.`);
+  }
+
+  const traceId = `${approval.traceId}-apply`;
+  const applyAttempt = findAttemptByTraceId(session, approval.traceId) ?? createAttempt(session, {
+    trigger: "remediation_apply",
+    reason: `File-scoped apply requested for ${compactPath(input.filePath)}.`,
+    traceIds: [traceId]
+  });
+  recordTimelineEvent(session, {
+    type: "remediation_apply_started",
+    summary: `Remediation apply started for ${compactPath(input.filePath)}.`,
+    payload: {
+      approvalId: approval.id,
+      filePath: input.filePath
+    },
+    traceIds: [traceId],
+    attemptNumber: applyAttempt.attemptNumber
+  });
+
+  const decision = session.governor.evaluateAction({
+    traceId,
+    sessionId: session.id,
+    action: getGovernorActionKey(approval)
+  });
+  session.latestResult.executionTrace?.toolDecisions.push({
+    traceId: decision.traceId,
+    action: approval.action,
+    risk: decision.risk,
+    result: decision.result,
+    reason: decision.reason
+  });
+
+  let applyOutcome: PatchRemediationApplyOutcome;
+  if (decision.result !== "auto-approved") {
+    applyOutcome = {
+      filePath: input.filePath,
+      status: "blocked",
+      summary: `Remediation apply blocked for ${compactPath(input.filePath)}.`,
+      reason: decision.reason,
+      confidence: remediationFile.followUp.sourcePatch.confidence,
+      traceId,
+      source: "patch-remediation-apply-v1"
+    };
+  } else {
+    const patchApplyResult = await applyPatchPreviewSafely({
+      repoPath: session.repoPath,
+      patchPreview: createSingleFilePatchPreview(remediationFile.followUp.sourcePatch),
+      traceId
+    });
+    const fileResult = patchApplyResult.results[0]!;
+    applyOutcome = {
+      filePath: input.filePath,
+      status: fileResult.status === "applied" ? "applied" : fileResult.status,
+      summary: patchApplyResult.summary,
+      reason: fileResult.reason,
+      confidence: fileResult.confidence,
+      conflictKind: fileResult.conflictKind,
+      traceId,
+      source: "patch-remediation-apply-v1"
+    };
+    if (fileResult.status === "applied") {
+      approval.status = "applied";
+      approval.decidedAt = nowIso();
+    }
+  }
+
+  const previousRemediation = session.latestResult.remediation;
+  const updatedPreviousRemediation: PatchRemediationSummary | null = previousRemediation
+    ? {
+        ...previousRemediation,
+        remediationFiles: previousRemediation.remediationFiles.map((item) =>
+          item.filePath === input.filePath
+            ? {
+                ...item,
+                followUp: {
+                  ...item.followUp,
+                  applyOutcome,
+                  secondApplyAllowed: false
+                }
+              }
+            : item
+        )
+      }
+    : previousRemediation;
+  const remediation = buildPatchRemediationSummary({
+    patchApplyResult: session.latestResult.patchApplyResult,
+    patchPreview: session.latestResult.patchPreview,
+    rePreviewResult: session.latestResult.rePreviewResult,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: updatedPreviousRemediation
+  });
+  updateLatestRemediation(session, remediation);
+  session.latestResult.executionTrace?.controlModelDecisions.push({
+    stage: "remediation_second_apply",
+    selectedWorkflow: session.latestResult.workflowProfile.name,
+    summary: applyOutcome.summary,
+    rationale: [applyOutcome.reason]
+  });
+  recordTimelineEvent(session, {
+    type: "patch_applied",
+    summary: applyOutcome.summary,
+    payload: {
+      scope: "remediation_file",
+      approvalId: approval.id,
+      filePath: input.filePath,
+      status: applyOutcome.status,
+      conflictKind: applyOutcome.conflictKind ?? null
+    },
+    traceIds: [traceId],
+    attemptNumber: applyAttempt.attemptNumber
+  });
+  updateAttempt(session, applyAttempt.attemptNumber, {
+    status: applyOutcome.status === "applied" ? "applied" : "blocked",
+    outcome: applyOutcome.summary,
+    completedAt: nowIso(),
+    traceIds: [traceId],
+    remediationSummary: remediation?.summary,
+    rePreviewSummary: session.latestResult.rePreviewResult?.summary,
+    blockedReason: applyOutcome.status === "applied" ? undefined : applyOutcome.reason
+  });
+
+  session.status = remediation?.unresolvedFiles.length ? "active" : "applied";
+  session.updatedAt = nowIso();
+  syncLatestResultRecentHistory(session);
+  persistSessions("remediation-apply");
+  return {
+    session,
+    applyOutcome
+  };
+}
+
 export async function resumeSession(
   sessionId: string,
   input: ResumeSessionInput = {}
@@ -2291,7 +2789,7 @@ export async function resumeSession(
     throw new Error(`Session not found: ${sessionId}`);
   }
 
-  const approval = session.pendingApprovals.find((item) => item.status === "approved");
+  const approval = session.pendingApprovals.find((item) => item.status === "approved" && item.scope === "session_patch");
   if (!approval) {
     const existingUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
       policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
@@ -2365,12 +2863,12 @@ export async function resumeSession(
   const decision = session.governor.evaluateAction({
     traceId: approval.traceId,
     sessionId: session.id,
-    action: approval.action
+    action: getGovernorActionKey(approval)
   });
 
   const decisionTrace: ToolGovernorDecisionTrace = {
     traceId: decision.traceId,
-    action: decision.action,
+    action: approval.action,
     risk: decision.risk,
     result: decision.result,
     reason: decision.reason
@@ -2479,7 +2977,9 @@ export async function resumeSession(
   const remediation = buildPatchRemediationSummary({
     patchApplyResult,
     patchPreview: patch,
-    rePreviewResult: session.latestResult?.rePreviewResult ?? null
+    rePreviewResult: session.latestResult?.rePreviewResult ?? null,
+    pendingApprovals: session.pendingApprovals,
+    previousRemediation: session.latestResult?.remediation ?? null
   });
   updateLatestRemediation(session, remediation);
 

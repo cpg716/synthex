@@ -15,5 +15,8 @@ const ACTION_RISK_MAP: Record<string, ToolRiskLevel> = {
 };
 
 export function classifyRisk(action: string): ToolRiskLevel {
+  if (action.startsWith("write_file_remediation:")) {
+    return "risky";
+  }
   return ACTION_RISK_MAP[action] ?? "moderate";
 }

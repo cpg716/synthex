@@ -29,7 +29,9 @@ export interface ControlModelDecisionTrace {
     | "precision_localization"
     | "patch_escalation"
     | "partial_conflict_remediation"
-    | "repreview_generation";
+    | "repreview_generation"
+    | "remediation_reapproval"
+    | "remediation_second_apply";
   summary: string;
   rationale: string[];
   selectedWorkflow?: WorkflowKind;
