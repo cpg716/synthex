@@ -1,6 +1,7 @@
 import type {
   PatchRemediationSummaryShape,
   SessionRecentHistoryShape,
+  SessionTimelineEventShape,
   UnifiedVerificationShape,
   WorkflowProfileShape,
   ZedResultPresentationShape
@@ -104,6 +105,64 @@ function countHistory(history: SessionRecentHistoryShape, predicate: (eventType:
   return history.timeline.filter((event) => predicate(event.type)).length;
 }
 
+function compactPath(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  return parts.length <= 3 ? normalized : parts.slice(-3).join("/");
+}
+
+function historyCategory(type: SessionTimelineEventShape["type"]): "approval" | "verification" | "apply" | "remediation" | "refinement" | "session" {
+  if (type.startsWith("approval_")) {
+    return "approval";
+  }
+  if (type.includes("verification")) {
+    return "verification";
+  }
+  if (type.includes("remediation") || type.includes("repreview")) {
+    return "remediation";
+  }
+  if (type.includes("patch") || type === "session_resumed") {
+    return "apply";
+  }
+  if (type.includes("refinement") || type.includes("escalation")) {
+    return "refinement";
+  }
+  return "session";
+}
+
+function extractNotableFiles(history: SessionRecentHistoryShape): string[] {
+  const values = history.timeline.flatMap((event) => {
+    const payload = event.payload ?? {};
+    return [
+      typeof payload.filePath === "string" ? compactPath(payload.filePath) : null,
+      typeof payload.targetFile === "string" ? compactPath(payload.targetFile) : null
+    ].filter((value): value is string => value !== null);
+  });
+  return Array.from(new Set(values)).slice(0, 5);
+}
+
+function buildHistoryDrilldown(history: SessionRecentHistoryShape): ZedResultPresentationShape["history"]["drilldown"] {
+  const categories: Array<"approval" | "verification" | "apply" | "remediation" | "refinement" | "session"> = ["approval", "verification", "apply", "remediation", "refinement", "session"];
+  const categoryCounts = categories
+    .map((key) => ({
+      key,
+      count: history.timeline.filter((event) => historyCategory(event.type) === key).length
+    }))
+    .filter((item) => item.count > 0);
+  const recommendedCategory = categoryCounts.length === 0
+    ? "all"
+    : categoryCounts[0]!.key === "session" && categoryCounts.length > 1
+      ? categoryCounts[1]!.key
+      : categoryCounts[0]!.key;
+
+  return {
+    categories: categoryCounts,
+    attemptNumbers: Array.from(new Set(history.attempts.map((attempt) => attempt.attemptNumber))).sort((a, b) => a - b),
+    notableFiles: extractNotableFiles(history),
+    recommendedCategory
+  };
+}
+
 export function buildZedResultPresentation(input: {
   workflowProfile: WorkflowProfileShape | null;
   unifiedVerification: UnifiedVerificationShape;
@@ -189,7 +248,8 @@ export function buildZedResultPresentation(input: {
       remediationEventCount: countHistory(history, (type) => type.includes("remediation") || type.includes("repreview")),
       verificationEventCount: countHistory(history, (type) => type.includes("verification")),
       latestEventSummary: history.timeline.at(-1)?.summary ?? null,
-      latestAttemptOutcome: history.attempts.at(-1)?.outcome ?? null
+      latestAttemptOutcome: history.attempts.at(-1)?.outcome ?? null,
+      drilldown: buildHistoryDrilldown(history)
     }
   };
 }

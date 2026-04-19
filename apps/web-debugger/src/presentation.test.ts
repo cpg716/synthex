@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApplySummary, buildSummaryCards, buildTimelineStory, buildVerificationSummary, compactPath } from "./presentation.js";
+import {
+  buildApplySummary,
+  buildHistoryFilterOptions,
+  buildSummaryCards,
+  buildTimelineStory,
+  buildVerificationSummary,
+  compactPath,
+  createDefaultHistoryFilter,
+  filterHistory,
+  historyFilterHasValue
+} from "./presentation.js";
 import type { PlanResponse, SessionAttempt, SessionTimelineEvent } from "./api/client";
 
 const attempts: SessionAttempt[] = [
@@ -262,4 +272,35 @@ test("presentation helpers build compact debugger summaries", () => {
   assert.equal(story[0]?.category, "approval");
   assert.deepEqual(story[1]?.files, ["repo/src/helper.ts"]);
   assert.equal(compactPath("/repo/apps/worker/src/helper.ts"), "worker/src/helper.ts");
+});
+
+test("history helpers build filters and narrow timeline slices", () => {
+  const story = buildTimelineStory(timeline);
+  const options = buildHistoryFilterOptions(story, attempts);
+  const filter = createDefaultHistoryFilter();
+
+  assert.equal(historyFilterHasValue(filter), false);
+  assert.equal(options.categories.some((option) => option.value === "approval"), true);
+  assert.equal(options.files[0]?.value, "repo/src/entry.ts");
+
+  const filteredByCategory = filterHistory(story, attempts, {
+    ...filter,
+    category: "verification"
+  });
+  assert.equal(filteredByCategory.timeline.length, 1);
+  assert.equal(filteredByCategory.timeline[0]?.type, "remediation_verification_hint_selected");
+
+  const filteredByFile = filterHistory(story, attempts, {
+    ...filter,
+    file: "repo/src/helper.ts"
+  });
+  assert.equal(filteredByFile.timeline.length, 1);
+  assert.equal(filteredByFile.summary.includes("file repo/src/helper.ts"), true);
+
+  const filteredByStatus = filterHistory(story, attempts, {
+    ...filter,
+    status: "pending"
+  });
+  assert.equal(filteredByStatus.timeline[0]?.status, "pending");
+  assert.equal(historyFilterHasValue({ ...filter, status: "pending" }), true);
 });

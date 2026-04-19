@@ -14,12 +14,19 @@ import {
 } from "./api/client";
 import {
   buildApplySummary,
+  buildHistoryFilterOptions,
   buildHistorySummary,
   buildSummaryCards,
   buildTimelineStory,
   buildVerificationSummary,
   compactPath,
+  countHistoryHighlights,
+  createDefaultHistoryFilter,
+  filterHistory,
+  historyFilterHasValue,
   toneForStatus,
+  type HistoryFilterCategory,
+  type HistoryFilterState,
   type DebuggerTone
 } from "./presentation";
 
@@ -137,6 +144,38 @@ function SummaryCard({ label, value, detail, tone }: { label: string; value: str
   );
 }
 
+function ActionChip({
+  label,
+  onClick,
+  tone = "neutral",
+  active = false
+}: {
+  label: string;
+  onClick: () => void;
+  tone?: DebuggerTone;
+  active?: boolean;
+}) {
+  const palette = tonePalette(tone);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        borderRadius: 999,
+        border: `1px solid ${palette.border}`,
+        background: active ? palette.background : "#ffffff",
+        color: palette.color,
+        padding: "6px 12px",
+        fontSize: 12,
+        fontWeight: 700,
+        cursor: "pointer"
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 function RawDetails({ label, data, defaultOpen = false }: { label: string; data: unknown; defaultOpen?: boolean }) {
   return (
     <details open={defaultOpen} style={{ marginTop: 10 }}>
@@ -146,7 +185,7 @@ function RawDetails({ label, data, defaultOpen = false }: { label: string; data:
   );
 }
 
-function KeyValue({ label, value }: { label: string; value: React.ReactNode }) {
+function KeyValue({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div style={{ display: "grid", gap: 4 }}>
       <p style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#64748b" }}>{label}</p>
@@ -179,6 +218,7 @@ export default function App() {
   const [attempts, setAttempts] = useState<SessionAttempt[]>([]);
   const [resumeMessage, setResumeMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilterState>(createDefaultHistoryFilter);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -200,6 +240,7 @@ export default function App() {
       setPendingApprovals(res.pendingApproval ? [res.pendingApproval] : []);
       setTimeline(res.recentHistory?.timeline ?? []);
       setAttempts(res.recentHistory?.attempts ?? []);
+      setHistoryFilter(createDefaultHistoryFilter());
       setResumeMessage("");
     } finally {
       setLoading(false);
@@ -314,6 +355,37 @@ export default function App() {
   const applySummary = buildApplySummary(result, pendingApprovals);
   const historySummary = buildHistorySummary(attempts, timeline);
   const timelineStory = buildTimelineStory(timeline);
+  const historyOptions = buildHistoryFilterOptions(timelineStory, attempts);
+  const filteredHistory = filterHistory(timelineStory, attempts, historyFilter);
+  const historyHighlights = countHistoryHighlights(timelineStory);
+
+  function setCategoryFilter(category: HistoryFilterCategory) {
+    setHistoryFilter((current) => ({
+      ...current,
+      category
+    }));
+  }
+
+  function setAttemptFilter(attemptNumber: number | "all") {
+    setHistoryFilter((current) => ({
+      ...current,
+      attemptNumber
+    }));
+  }
+
+  function setFileFilter(file: string | "all") {
+    setHistoryFilter((current) => ({
+      ...current,
+      file
+    }));
+  }
+
+  function setStatusFilter(status: string | "all") {
+    setHistoryFilter((current) => ({
+      ...current,
+      status
+    }));
+  }
 
   return (
     <div style={pageStyle}>
@@ -393,7 +465,26 @@ export default function App() {
           <>
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
               {summaryCards.map((card) => (
-                <SummaryCard key={card.label} {...card} />
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => {
+                    if (card.label === "Verification") {
+                      setCategoryFilter("verification");
+                    } else if (card.label === "Apply") {
+                      setCategoryFilter("apply");
+                    } else if (card.label === "Remediation") {
+                      setCategoryFilter("remediation");
+                    } else if (card.label === "Approvals") {
+                      setCategoryFilter("approval");
+                    } else if (card.label === "History") {
+                      setHistoryFilter(createDefaultHistoryFilter());
+                    }
+                  }}
+                  style={{ all: "unset", cursor: ["Verification", "Apply", "Remediation", "Approvals", "History"].includes(card.label) ? "pointer" : "default" }}
+                >
+                  <SummaryCard {...card} />
+                </button>
               ))}
             </div>
 
@@ -489,6 +580,14 @@ export default function App() {
                     <KeyValue label="Evidence" value={verificationSummary.evidence} />
                     <KeyValue label="More Action Blocked" value={result.moreActionBlocked ? "yes" : "no"} />
                   </div>
+                  <div style={{ marginTop: 12 }}>
+                    <ActionChip
+                      label="Show verification events"
+                      tone="info"
+                      onClick={() => setCategoryFilter("verification")}
+                      active={historyFilter.category === "verification"}
+                    />
+                  </div>
                 </div>
 
                 <div style={cardStyle}>
@@ -524,6 +623,20 @@ export default function App() {
                                   <strong>Hints:</strong> workspace {item.followUp.verification.selectedVerificationHints.workspaceScope ?? "none"} · language {item.followUp.verification.selectedVerificationHints.fileLanguage} · related {safeList(item.followUp.verification.selectedVerificationHints.relatedFiles)}
                                 </p>
                               )}
+                              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                                <ActionChip
+                                  label="Show this file"
+                                  tone="info"
+                                  onClick={() => setFileFilter(compactPath(item.filePath))}
+                                  active={historyFilter.file === compactPath(item.filePath)}
+                                />
+                                <ActionChip
+                                  label="Show verification history"
+                                  tone="info"
+                                  onClick={() => setCategoryFilter("verification")}
+                                  active={historyFilter.category === "verification"}
+                                />
+                              </div>
                               <RawDetails label={`Raw verification detail for ${compactPath(item.filePath)}`} data={item.followUp.verification} />
                             </div>
                           ))}
@@ -553,6 +666,10 @@ export default function App() {
                     <KeyValue label="Resolved Remediation" value={String(applySummary.resolvedCount)} />
                     <KeyValue label="Next Action" value={applySummary.nextAction} />
                   </div>
+                  <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <ActionChip label="Show apply events" tone="info" onClick={() => setCategoryFilter("apply")} active={historyFilter.category === "apply"} />
+                    <ActionChip label="Show remediation events" tone="warning" onClick={() => setCategoryFilter("remediation")} active={historyFilter.category === "remediation"} />
+                  </div>
                 </div>
 
                 <div style={cardStyle}>
@@ -574,7 +691,7 @@ export default function App() {
                   ? result.remediation.remediationFiles.map((item) => (
                     <div key={item.filePath} style={{ ...cardStyle, padding: 16, display: "grid", gap: 10 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                        <strong>{compactPath(item.filePath)}</strong>
+                        <button type="button" onClick={() => setFileFilter(compactPath(item.filePath))} style={{ all: "unset", fontWeight: 700, cursor: "pointer" }}>{compactPath(item.filePath)}</button>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                           <StatusPill label={item.followUp.resolved ? "resolved" : "needs attention"} tone={item.followUp.resolved ? "success" : "warning"} />
                           <StatusPill label={item.conflictKind ?? "skipped"} tone={item.conflictKind ? "warning" : "neutral"} />
@@ -589,6 +706,18 @@ export default function App() {
                       </div>
                       {item.evidenceSummary && <p style={mutedTextStyle}><strong>Evidence:</strong> {item.evidenceSummary}</p>}
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <ActionChip
+                          label="Show this file in history"
+                          tone="warning"
+                          onClick={() => setFileFilter(compactPath(item.filePath))}
+                          active={historyFilter.file === compactPath(item.filePath)}
+                        />
+                        <ActionChip
+                          label="Show remediation history"
+                          tone="warning"
+                          onClick={() => setCategoryFilter("remediation")}
+                          active={historyFilter.category === "remediation"}
+                        />
                         {item.followUp.approval.status === "not_requested" && item.followUp.approval.allowed && (
                           <button type="button" onClick={() => onRequestRemediationApproval(item.filePath)}>
                             Request File Approval
@@ -620,22 +749,83 @@ export default function App() {
 
             <Section title="Timeline and History" subtitle="A bounded story of what happened first, where approvals happened, and where verification/remediation changed course.">
               <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-                <SummaryCard label="Attempts" value={String(historySummary.attemptCount)} detail={historySummary.latestAttempt} tone="neutral" />
-                <SummaryCard label="Timeline Events" value={String(historySummary.timelineCount)} detail={historySummary.latestEvent} tone="neutral" />
-                <SummaryCard label="Approvals" value={String(historySummary.approvalCount)} detail="Approval request/decision events" tone={historySummary.approvalCount > 0 ? "info" : "neutral"} />
-                <SummaryCard label="Remediations" value={String(historySummary.remediationCount)} detail="Re-preview, remediation, and second-apply events" tone={historySummary.remediationCount > 0 ? "warning" : "neutral"} />
-                <SummaryCard label="Verification Events" value={String(historySummary.verificationCount)} detail="Terminal, browser, and aggregate verification events" tone={historySummary.verificationCount > 0 ? "info" : "neutral"} />
+                <button type="button" onClick={() => setAttemptFilter("all")} style={{ all: "unset", cursor: "pointer" }}><SummaryCard label="Attempts" value={String(historySummary.attemptCount)} detail={historySummary.latestAttempt} tone="neutral" /></button>
+                <button type="button" onClick={() => setHistoryFilter(createDefaultHistoryFilter())} style={{ all: "unset", cursor: "pointer" }}><SummaryCard label="Timeline Events" value={String(historySummary.timelineCount)} detail={historySummary.latestEvent} tone="neutral" /></button>
+                <button type="button" onClick={() => setCategoryFilter("approval")} style={{ all: "unset", cursor: "pointer" }}><SummaryCard label="Approvals" value={String(historySummary.approvalCount)} detail="Approval request/decision events" tone={historySummary.approvalCount > 0 ? "info" : "neutral"} /></button>
+                <button type="button" onClick={() => setCategoryFilter("remediation")} style={{ all: "unset", cursor: "pointer" }}><SummaryCard label="Remediations" value={String(historySummary.remediationCount)} detail="Re-preview, remediation, and second-apply events" tone={historySummary.remediationCount > 0 ? "warning" : "neutral"} /></button>
+                <button type="button" onClick={() => setCategoryFilter("verification")} style={{ all: "unset", cursor: "pointer" }}><SummaryCard label="Verification Events" value={String(historySummary.verificationCount)} detail="Terminal, browser, and aggregate verification events" tone={historySummary.verificationCount > 0 ? "info" : "neutral"} /></button>
+              </div>
+
+              <div style={{ ...cardStyle, marginTop: 16, padding: 16, display: "grid", gap: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Filter and Drill-down</h3>
+                    <p style={{ ...mutedTextStyle, marginTop: 6 }}>
+                      Narrow the history slice by category, attempt, file, or status. Summary cards, attempts, and file badges jump here directly.
+                    </p>
+                  </div>
+                  {historyFilterHasValue(historyFilter) && (
+                    <button type="button" onClick={() => setHistoryFilter(createDefaultHistoryFilter())}>Clear Filters</button>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <ActionChip label="All events" onClick={() => setCategoryFilter("all")} active={historyFilter.category === "all"} />
+                  {historyOptions.categories.map((option) => (
+                    <ActionChip
+                      key={option.value}
+                      label={`${option.label} (${option.count})`}
+                      onClick={() => setCategoryFilter(option.value)}
+                      active={historyFilter.category === option.value}
+                      tone={option.value === "remediation" ? "warning" : option.value === "verification" || option.value === "approval" ? "info" : "neutral"}
+                    />
+                  ))}
+                </div>
+                <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+                  <label style={{ display: "grid", gap: 6 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Attempt</span>
+                    <select value={String(historyFilter.attemptNumber)} onChange={(event) => setAttemptFilter(event.target.value === "all" ? "all" : Number(event.target.value))}>
+                      <option value="all">All attempts</option>
+                      {historyOptions.attempts.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label} ({option.count})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ display: "grid", gap: 6 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>File</span>
+                    <select value={historyFilter.file} onChange={(event) => setFileFilter(event.target.value)}>
+                      <option value="all">All files</option>
+                      {historyOptions.files.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label} ({option.count})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ display: "grid", gap: 6 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Status</span>
+                    <select value={historyFilter.status} onChange={(event) => setStatusFilter(event.target.value)}>
+                      <option value="all">All statuses</option>
+                      {historyOptions.statuses.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label} ({option.count})</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div style={{ display: "grid", gap: 6 }}>
+                  <p style={{ margin: 0, fontWeight: 700 }}>{filteredHistory.summary}</p>
+                  <p style={mutedTextStyle}>
+                    History spans {historyHighlights.categoryCount} categories, {historyHighlights.fileCount} files, and {historyHighlights.attemptCount} attempts.
+                  </p>
+                </div>
               </div>
 
               <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
-                {attempts.length === 0
+                {filteredHistory.attempts.length === 0
                   ? <p style={mutedTextStyle}>No attempts recorded yet.</p>
-                  : attempts.slice().reverse().map((attempt) => (
+                  : filteredHistory.attempts.slice().reverse().map((attempt) => (
                     <div key={attempt.id} style={{ ...cardStyle, padding: 14, display: "grid", gap: 10 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
                         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                           <StatusPill label={attempt.status} tone={toneForStatus(attempt.status)} />
-                          <strong>Attempt {attempt.attemptNumber}</strong>
+                          <button type="button" onClick={() => setAttemptFilter(attempt.attemptNumber)} style={{ all: "unset", fontWeight: 700, cursor: "pointer" }}>Attempt {attempt.attemptNumber}</button>
                         </div>
                         <span style={{ color: "#64748b", fontSize: 13 }}>{attempt.trigger}</span>
                       </div>
@@ -662,24 +852,30 @@ export default function App() {
               </div>
 
               <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
-                {timelineStory.length === 0
+                {filteredHistory.timeline.length === 0
                   ? <p style={mutedTextStyle}>No timeline events recorded yet.</p>
-                  : timelineStory.map((event, index) => (
+                  : filteredHistory.timeline.map((event, index) => (
                     <div key={event.id} style={{ display: "grid", gap: 10, gridTemplateColumns: "24px 1fr" }}>
                       <div style={{ display: "grid", justifyItems: "center" }}>
                         <div style={{ width: 12, height: 12, borderRadius: 999, background: tonePalette(toneForStatus(event.category)).border, marginTop: 8 }} />
-                        {index < timelineStory.length - 1 && <div style={{ width: 2, minHeight: 48, background: "#dbe5f0", marginTop: 6 }} />}
+                        {index < filteredHistory.timeline.length - 1 && <div style={{ width: 2, minHeight: 48, background: "#dbe5f0", marginTop: 6 }} />}
                       </div>
                       <div style={{ ...cardStyle, padding: 14, display: "grid", gap: 8 }}>
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
                           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                             <StatusPill label={event.category} tone={toneForStatus(event.category)} />
+                            <StatusPill label={event.status} tone={toneForStatus(event.status)} />
                             <strong style={{ textTransform: "capitalize" }}>{event.title}</strong>
                           </div>
                           <span style={{ color: "#64748b", fontSize: 13 }}>{event.timestamp}</span>
                         </div>
                         <p style={{ margin: 0 }}>{event.summary}</p>
-                        <p style={mutedTextStyle}><strong>{event.attemptLabel}</strong>{event.files.length > 0 ? ` · files: ${event.files.join(", ")}` : ""}</p>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                          <button type="button" onClick={() => setAttemptFilter(event.attemptNumber ?? "all")} style={{ all: "unset", color: "#475569", cursor: "pointer", fontWeight: 700 }}>{event.attemptLabel}</button>
+                          {event.files.map((file) => (
+                            <ActionChip key={`${event.id}-${file}`} label={file} tone="info" onClick={() => setFileFilter(file)} active={historyFilter.file === file} />
+                          ))}
+                        </div>
                         <details>
                           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Event detail</summary>
                           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>

@@ -40,14 +40,45 @@ export interface HistorySummaryData {
 
 export interface TimelineStoryItem {
   id: string;
+  type: SessionTimelineEvent["type"];
   title: string;
   summary: string;
   category: "session" | "approval" | "verification" | "apply" | "remediation" | "refinement";
   timestamp: string;
+  status: string;
   attemptLabel: string;
+  attemptNumber: number | null;
   files: string[];
   traceIds: string[];
   payload: Record<string, string | number | boolean | null>;
+}
+
+export type HistoryFilterCategory = "all" | TimelineStoryItem["category"];
+
+export interface HistoryFilterState {
+  category: HistoryFilterCategory;
+  attemptNumber: number | "all";
+  file: string | "all";
+  status: string | "all";
+}
+
+export interface HistoryFilterOption<T extends string | number> {
+  value: T;
+  label: string;
+  count: number;
+}
+
+export interface HistoryFilterOptions {
+  categories: Array<HistoryFilterOption<HistoryFilterCategory>>;
+  attempts: Array<HistoryFilterOption<number>>;
+  files: Array<HistoryFilterOption<string>>;
+  statuses: Array<HistoryFilterOption<string>>;
+}
+
+export interface FilteredHistoryView {
+  timeline: TimelineStoryItem[];
+  attempts: SessionAttempt[];
+  summary: string;
 }
 
 export function compactPath(filePath: string): string {
@@ -113,6 +144,65 @@ function eventCategory(type: SessionTimelineEvent["type"]): TimelineStoryItem["c
   return "session";
 }
 
+function eventStatus(event: SessionTimelineEvent): string {
+  const payloadStatus = typeof event.payload?.status === "string" ? event.payload.status : null;
+  if (payloadStatus) {
+    return payloadStatus;
+  }
+
+  switch (event.type) {
+    case "approval_requested":
+      return "pending";
+    case "approval_decided":
+      if (event.summary.includes(" denied")) {
+        return "denied";
+      }
+      if (event.summary.includes(" cancelled")) {
+        return "cancelled";
+      }
+      if (event.summary.includes(" approved")) {
+        return "approved";
+      }
+      return "decided";
+    case "patch_applied":
+      if (event.summary.includes("skipped") || event.summary.includes("partial")) {
+        return "partial";
+      }
+      return "applied";
+    case "terminal_verification_run":
+    case "browser_verification_run":
+    case "verification_result_aggregated":
+      if (event.summary.includes(" fail")) {
+        return "fail";
+      }
+      if (event.summary.includes("partial")) {
+        return "partial";
+      }
+      if (event.summary.includes("pass")) {
+        return "pass";
+      }
+      if (event.summary.includes("No ")) {
+        return "not_run";
+      }
+      return "verification";
+    case "remediation_suggested":
+      return "needs_attention";
+    case "repreview_generated":
+      return "preview_ready";
+    case "remediation_apply_started":
+      return "apply_started";
+    case "remediation_verification_hint_selected":
+      return "hint_selected";
+    case "refinement_input_selected":
+    case "refinement_attempted":
+      return "refinement";
+    case "runtime_error":
+      return "error";
+    default:
+      return "recorded";
+  }
+}
+
 export function buildTimelineStory(timeline: SessionTimelineEvent[]): TimelineStoryItem[] {
   return timeline.map((event) => {
     const payload = event.payload ?? {};
@@ -126,16 +216,148 @@ export function buildTimelineStory(timeline: SessionTimelineEvent[]): TimelineSt
 
     return {
       id: event.id,
+      type: event.type,
       title: event.type.replaceAll("_", " "),
       summary: event.summary,
       category: eventCategory(event.type),
       timestamp: event.timestamp,
+      status: eventStatus(event),
       attemptLabel: event.attemptNumber ? `Attempt ${event.attemptNumber}` : "Session",
+      attemptNumber: event.attemptNumber ?? null,
       files,
       traceIds: event.traceIds,
       payload
     };
   });
+}
+
+export function buildHistoryFilterOptions(
+  timeline: TimelineStoryItem[],
+  attempts: SessionAttempt[]
+): HistoryFilterOptions {
+  const categoryValues: HistoryFilterCategory[] = ["approval", "verification", "apply", "remediation", "refinement", "session"];
+  const categories = categoryValues
+    .map((value) => ({
+      value,
+      label: value,
+      count: timeline.filter((event) => event.category === value).length
+    }))
+    .filter((option) => option.count > 0);
+
+  const attemptNumbers = Array.from(new Set(attempts.map((attempt) => attempt.attemptNumber))).sort((a, b) => a - b);
+  const attemptOptions = attemptNumbers.map((value) => ({
+    value,
+    label: `Attempt ${value}`,
+    count: timeline.filter((event) => event.attemptNumber === value).length || attempts.filter((attempt) => attempt.attemptNumber === value).length
+  }));
+
+  const files = Array.from(new Set(timeline.flatMap((event) => event.files))).sort();
+  const fileOptions = files.map((value) => ({
+    value,
+    label: value,
+    count: timeline.filter((event) => event.files.includes(value)).length
+  }));
+
+  const statuses = Array.from(new Set([
+    ...timeline.map((event) => event.status),
+    ...attempts.map((attempt) => attempt.status)
+  ])).sort();
+  const statusOptions = statuses.map((value) => ({
+    value,
+    label: value.replaceAll("_", " "),
+    count: timeline.filter((event) => event.status === value).length + attempts.filter((attempt) => attempt.status === value).length
+  }));
+
+  return {
+    categories,
+    attempts: attemptOptions,
+    files: fileOptions,
+    statuses: statusOptions
+  };
+}
+
+export function createDefaultHistoryFilter(): HistoryFilterState {
+  return {
+    category: "all",
+    attemptNumber: "all",
+    file: "all",
+    status: "all"
+  };
+}
+
+function matchesAttemptFilter(
+  attempt: SessionAttempt,
+  filter: HistoryFilterState,
+  matchingEvents: TimelineStoryItem[]
+): boolean {
+  if (filter.attemptNumber !== "all" && attempt.attemptNumber !== filter.attemptNumber) {
+    return false;
+  }
+  if (filter.status !== "all" && attempt.status !== filter.status) {
+    return false;
+  }
+  if (filter.file !== "all" || filter.category !== "all") {
+    return matchingEvents.some((event) => event.attemptNumber === attempt.attemptNumber);
+  }
+  return true;
+}
+
+export function filterHistory(
+  timeline: TimelineStoryItem[],
+  attempts: SessionAttempt[],
+  filter: HistoryFilterState
+): FilteredHistoryView {
+  const filteredTimeline = timeline.filter((event) => {
+    if (filter.category !== "all" && event.category !== filter.category) {
+      return false;
+    }
+    if (filter.attemptNumber !== "all" && event.attemptNumber !== filter.attemptNumber) {
+      return false;
+    }
+    if (filter.file !== "all" && !event.files.includes(filter.file)) {
+      return false;
+    }
+    if (filter.status !== "all" && event.status !== filter.status) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredAttempts = attempts.filter((attempt) => matchesAttemptFilter(attempt, filter, filteredTimeline));
+  const summaryParts = [
+    `${filteredTimeline.length} of ${timeline.length} events`,
+    `${filteredAttempts.length} of ${attempts.length} attempts`
+  ];
+  if (filter.category !== "all") {
+    summaryParts.push(`category ${filter.category}`);
+  }
+  if (filter.attemptNumber !== "all") {
+    summaryParts.push(`attempt ${filter.attemptNumber}`);
+  }
+  if (filter.file !== "all") {
+    summaryParts.push(`file ${filter.file}`);
+  }
+  if (filter.status !== "all") {
+    summaryParts.push(`status ${filter.status.replaceAll("_", " ")}`);
+  }
+
+  return {
+    timeline: filteredTimeline,
+    attempts: filteredAttempts,
+    summary: summaryParts.join(" · ")
+  };
+}
+
+export function historyFilterHasValue(filter: HistoryFilterState): boolean {
+  return filter.category !== "all" || filter.attemptNumber !== "all" || filter.file !== "all" || filter.status !== "all";
+}
+
+export function countHistoryHighlights(timeline: TimelineStoryItem[]): { categoryCount: number; fileCount: number; attemptCount: number } {
+  return {
+    categoryCount: Array.from(new Set(timeline.map((event) => event.category))).length,
+    fileCount: Array.from(new Set(timeline.flatMap((event) => event.files))).length,
+    attemptCount: Array.from(new Set(timeline.map((event) => event.attemptNumber).filter((value): value is number => value !== null))).length
+  };
 }
 
 export function buildHistorySummary(attempts: SessionAttempt[], timeline: SessionTimelineEvent[]): HistorySummaryData {

@@ -129,7 +129,13 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
         remediationEventCount: 0,
         verificationEventCount: 0,
         latestEventSummary: null,
-        latestAttemptOutcome: null
+        latestAttemptOutcome: null,
+        drilldown: {
+          categories: [],
+          attemptNumbers: [],
+          notableFiles: [],
+          recommendedCategory: "all"
+        }
       }
     },
     pendingApproval: null,

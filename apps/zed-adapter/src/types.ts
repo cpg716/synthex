@@ -803,6 +803,15 @@ export interface ZedResultPresentationShape {
     verificationEventCount: number;
     latestEventSummary: string | null;
     latestAttemptOutcome: string | null;
+    drilldown: {
+      categories: Array<{
+        key: "approval" | "verification" | "apply" | "remediation" | "refinement" | "session";
+        count: number;
+      }>;
+      attemptNumbers: number[];
+      notableFiles: string[];
+      recommendedCategory: "approval" | "verification" | "apply" | "remediation" | "refinement" | "session" | "all";
+    };
   };
 }
 
