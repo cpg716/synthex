@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AgentServerClient } from "./agent-server-client.js";
+
+test("AgentServerClient maps task plan request payload", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedBody = "";
+
+  globalThis.fetch = (async (input, init) => {
+    capturedUrl = String(input);
+    capturedBody = String(init?.body ?? "");
+    return {
+      ok: true,
+      json: async () => ({
+        sessionId: "sess-1",
+        sessionStatus: "active",
+        plan: {
+          summary: "s",
+          assumptions: [],
+          candidateFiles: [],
+          steps: [],
+          risks: [],
+          confidence: 0.5
+        },
+        patchPreview: null,
+        verificationResult: null,
+        browserVerificationResult: null,
+        executionTrace: null,
+        contextTrace: null,
+        toolGovernorAudit: [],
+        pendingApproval: null
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const client = new AgentServerClient({ baseUrl: "http://localhost:8787" });
+    await client.planTask({
+      repoPath: "/repo",
+      task: "task",
+      entryFile: "/repo/a.ts"
+    });
+    assert.equal(capturedUrl, "http://localhost:8787/tasks/plan");
+    assert.equal(capturedBody.includes("\"entryFile\":\"/repo/a.ts\""), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("AgentServerClient maps approval decision endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  globalThis.fetch = (async (input) => {
+    capturedUrl = String(input);
+    return {
+      ok: true,
+      json: async () => ({ sessionId: "sess-1", status: "ready_to_resume" })
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const client = new AgentServerClient({ baseUrl: "http://localhost:8787" });
+    await client.decideApproval("sess-1", "approval-1", "approve");
+    assert.equal(capturedUrl, "http://localhost:8787/sessions/sess-1/approvals/approval-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

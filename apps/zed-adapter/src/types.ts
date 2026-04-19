@@ -1,0 +1,175 @@
+export interface ZedEditorContext {
+  repoPath: string;
+  currentFilePath?: string;
+  selectedText?: string;
+  openFilePaths?: string[];
+}
+
+export interface BrowserVerificationInput {
+  url: string;
+  timeoutMs?: number;
+  maxContentChars?: number;
+}
+
+export interface TaskPlanShape {
+  summary: string;
+  assumptions: string[];
+  candidateFiles: string[];
+  steps: string[];
+  risks: string[];
+  confidence: number;
+}
+
+export interface PatchPreviewShape {
+  filePath: string;
+  beforeSnippet: string;
+  afterSnippet: string;
+  rationale: string;
+  confidence: number;
+  diffMetadata?: {
+    beforeLength: number;
+    afterLength: number;
+    beforeLines: number;
+    afterLines: number;
+    lineDelta: number;
+  };
+}
+
+export interface ToolDecisionShape {
+  traceId: string;
+  action: string;
+  risk: "safe" | "moderate" | "risky" | "destructive";
+  result: "auto-approved" | "requires-approval" | "denied" | "cancelled";
+  reason: string;
+}
+
+export interface ExecutionTraceShape {
+  traceId: string;
+  stepsAttempted: string[];
+  repoIntelligenceQuery: string | null;
+  grepUsed: boolean;
+  grepQuery: string | null;
+  extraFileRead: string | null;
+  selectedContextSources: string[];
+  toolDecisions: ToolDecisionShape[];
+}
+
+export interface ContextTraceShape {
+  contextSources: string[];
+  repoIntelligenceContext: string;
+  languageHintContext: string;
+  grepContext: string;
+  additionalFileContext: string;
+}
+
+export interface TerminalVerificationShape {
+  command: string;
+  cwd: string;
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  success: boolean;
+  summary: string;
+  trace: {
+    traceId: string;
+    action: string;
+    outputTruncated: boolean;
+    durationMs: number;
+  };
+}
+
+export interface BrowserVerificationShape {
+  url: string;
+  finalUrl: string;
+  status: number | null;
+  success: boolean;
+  title: string | null;
+  pageStateSummary: string;
+  pageState: {
+    headings: string[];
+    links: string[];
+    textSnippet: string;
+  };
+  error: string | null;
+  trace: {
+    traceId: string;
+    action: string;
+    outputTruncated: boolean;
+    durationMs: number;
+  };
+}
+
+export interface PendingApprovalShape {
+  id: string;
+  action: "write_file";
+  status: "pending" | "approved" | "denied" | "cancelled" | "applied";
+  reason: string;
+  traceId: string;
+  targetFilePath: string;
+  createdAt: string;
+}
+
+export interface AgentPlanResponse {
+  sessionId: string;
+  sessionStatus: string;
+  classification?: unknown;
+  promptShape?: unknown;
+  plan: TaskPlanShape;
+  patchPreview: PatchPreviewShape | null;
+  verificationResult: TerminalVerificationShape | null;
+  browserVerificationResult: BrowserVerificationShape | null;
+  executionTrace: ExecutionTraceShape | null;
+  contextTrace: ContextTraceShape | null;
+  toolGovernorAudit: unknown[];
+  pendingApproval: PendingApprovalShape | null;
+}
+
+export interface AgentSessionApprovalsResponse {
+  sessionId: string;
+  status: string;
+  pendingApprovals: PendingApprovalShape[];
+}
+
+export interface AgentResumeResponse {
+  sessionId: string;
+  status: string;
+  applied: boolean;
+  message: string;
+  verificationResult: TerminalVerificationShape | null;
+  browserVerificationResult: BrowserVerificationShape | null;
+  pendingApprovals: PendingApprovalShape[];
+  latestResult: Omit<AgentPlanResponse, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
+}
+
+export interface ZedTaskRequest {
+  sessionId?: string;
+  task: string;
+  editorContext: ZedEditorContext;
+  verificationCommand?: string;
+  browserVerification?: BrowserVerificationInput;
+}
+
+export interface ZedSessionStartResult {
+  sessionId: string;
+  sessionStatus: string;
+  plan: TaskPlanShape;
+  patchPreview: PatchPreviewShape | null;
+  executionTrace: ExecutionTraceShape | null;
+  contextTrace: ContextTraceShape | null;
+  toolGovernorAudit: unknown[];
+  terminalVerification: TerminalVerificationShape | null;
+  browserVerification: BrowserVerificationShape | null;
+  pendingApproval: PendingApprovalShape | null;
+}
+
+export interface ZedResumeResult {
+  sessionId: string;
+  status: string;
+  applied: boolean;
+  message: string;
+  pendingApprovals: PendingApprovalShape[];
+  terminalVerification: TerminalVerificationShape | null;
+  browserVerification: BrowserVerificationShape | null;
+  latest: Omit<ZedSessionStartResult, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
+}

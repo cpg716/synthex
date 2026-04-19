@@ -39,6 +39,23 @@ See:
 - `ARCHITECTURE.md`
 - `PRODUCT.md`
 
+## Zed Adapter (Local Dev)
+
+The first editor-shell bridge lives in `apps/zed-adapter` and connects Zed ACP-facing flows to `apps/agent-server`.
+
+Run:
+
+```bash
+pnpm --filter @local-cursor/agent-server dev
+pnpm --filter @local-cursor/zed-adapter dev
+```
+
+Optional:
+
+```bash
+export AGENT_SERVER_URL=http://localhost:8787
+```
+
 ## Philosophy
 
 This is not just another AI coding tool.
