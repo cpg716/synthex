@@ -33,6 +33,15 @@ Each phase must:
 - Show model responses
 - Track failures
 
+### Session State Reset
+
+- Agent-server now persists session state at `~/.local-cursor/agent-server/sessions.v1.json` by default.
+- Override with `AGENT_SESSION_STORE_PATH` for isolated local runs/tests.
+- To fully reset recovered session state:
+  1. stop `agent-server`
+  2. delete the state file
+  3. restart `agent-server`
+
 ## Testing
 
 - Manual testing per phase

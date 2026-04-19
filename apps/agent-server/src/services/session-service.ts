@@ -1,4 +1,12 @@
-import { promises as fs } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  promises as fs,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type {
   BrowserVerificationInput,
@@ -12,6 +20,7 @@ import type {
 } from "@local-cursor/shared";
 import { ToolGovernor } from "@local-cursor/tool-governor";
 import { runBrowserVerification, runVerificationCommand } from "@local-cursor/tools";
+import { z } from "zod";
 
 export type SessionStatus = "active" | "awaiting_approval" | "ready_to_resume" | "applied" | "denied" | "failed";
 export type ApprovalDecision = "approve" | "deny" | "cancel";
@@ -78,6 +87,100 @@ export interface PlanResultInput {
 }
 
 const sessions = new Map<string, TaskSessionRecord>();
+const DEFAULT_SESSION_STORE_PATH = path.join(os.homedir(), ".local-cursor", "agent-server", "sessions.v1.json");
+
+const taskPlanSchema = z.object({
+  summary: z.string(),
+  assumptions: z.array(z.string()),
+  candidateFiles: z.array(z.string()),
+  steps: z.array(z.string()),
+  risks: z.array(z.string()),
+  confidence: z.number()
+});
+
+const patchPreviewSchema = z.object({
+  filePath: z.string(),
+  beforeSnippet: z.string(),
+  afterSnippet: z.string(),
+  rationale: z.string(),
+  confidence: z.number(),
+  diffMetadata: z.object({
+    beforeLength: z.number(),
+    afterLength: z.number(),
+    beforeLines: z.number(),
+    afterLines: z.number(),
+    lineDelta: z.number()
+  }).optional()
+});
+
+const pendingApprovalSchema = z.object({
+  id: z.string(),
+  action: z.literal("write_file"),
+  status: z.enum(["pending", "approved", "denied", "cancelled", "applied"]),
+  reason: z.string(),
+  traceId: z.string(),
+  targetFilePath: z.string(),
+  patchPreview: patchPreviewSchema,
+  createdAt: z.string(),
+  decidedAt: z.string().optional()
+});
+
+const sessionResultSnapshotSchema = z.object({
+  classification: z.unknown(),
+  promptShape: z.unknown(),
+  plan: taskPlanSchema,
+  patchPreview: patchPreviewSchema.nullable(),
+  verificationResult: z.unknown().nullable(),
+  browserVerificationResult: z.unknown().nullable(),
+  executionTrace: z.unknown().nullable(),
+  contextTrace: z.unknown().nullable(),
+  toolGovernorAudit: z.array(z.unknown())
+});
+
+const persistedSessionSchema = z.object({
+  id: z.string(),
+  repoPath: z.string(),
+  task: z.string(),
+  entryFile: z.string().optional(),
+  defaultVerificationCommand: z.string().optional(),
+  defaultBrowserVerification: z.object({
+    url: z.string(),
+    timeoutMs: z.number().optional(),
+    maxContentChars: z.number().optional()
+  }).optional(),
+  status: z.enum(["active", "awaiting_approval", "ready_to_resume", "applied", "denied", "failed"]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  pendingApprovals: z.array(pendingApprovalSchema),
+  latestResult: sessionResultSnapshotSchema.nullable()
+});
+
+const persistedStoreSchema = z.object({
+  version: z.literal(1),
+  savedAt: z.string(),
+  sessions: z.array(persistedSessionSchema)
+});
+
+type PersistedTaskSessionRecord = z.infer<typeof persistedSessionSchema>;
+type PersistedStore = z.infer<typeof persistedStoreSchema>;
+
+export interface SessionStoreDiagnostics {
+  initialized: boolean;
+  storagePath: string;
+  loadedSessions: number;
+  loadErrors: string[];
+  saveErrors: string[];
+}
+
+let sessionStorePath = process.env.AGENT_SESSION_STORE_PATH?.trim() || DEFAULT_SESSION_STORE_PATH;
+let storeInitialized = false;
+const storeDiagnostics: SessionStoreDiagnostics = {
+  initialized: false,
+  storagePath: sessionStorePath,
+  loadedSessions: 0,
+  loadErrors: [],
+  saveErrors: []
+};
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -91,7 +194,151 @@ function createApprovalId(): string {
   return `approval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function snapshotSession(session: TaskSessionRecord): PersistedTaskSessionRecord {
+  return {
+    id: session.id,
+    repoPath: session.repoPath,
+    task: session.task,
+    entryFile: session.entryFile,
+    defaultVerificationCommand: session.defaultVerificationCommand,
+    defaultBrowserVerification: session.defaultBrowserVerification,
+    status: session.status,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    pendingApprovals: session.pendingApprovals,
+    latestResult: session.latestResult
+  };
+}
+
+function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
+  const governor = new ToolGovernor();
+  const hasApprovedWrite = input.pendingApprovals.some(
+    (approval) => approval.action === "write_file" && (approval.status === "approved" || approval.status === "applied")
+  );
+  if (hasApprovedWrite) {
+    governor.rememberApproval(input.id, "write_file");
+  }
+
+  return {
+    id: input.id,
+    repoPath: input.repoPath,
+    task: input.task,
+    entryFile: input.entryFile,
+    defaultVerificationCommand: input.defaultVerificationCommand,
+    defaultBrowserVerification: input.defaultBrowserVerification,
+    status: input.status,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+    pendingApprovals: input.pendingApprovals,
+    latestResult: input.latestResult as SessionResultSnapshot | null,
+    governor
+  };
+}
+
+function persistSessions(reason: string): void {
+  if (!storeInitialized) {
+    return;
+  }
+
+  const payload: PersistedStore = {
+    version: 1,
+    savedAt: nowIso(),
+    sessions: Array.from(sessions.values()).map(snapshotSession)
+  };
+
+  try {
+    mkdirSync(path.dirname(sessionStorePath), { recursive: true });
+    const tempPath = `${sessionStorePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(payload, null, 2), "utf8");
+    renameSync(tempPath, sessionStorePath);
+    storeDiagnostics.storagePath = sessionStorePath;
+    storeDiagnostics.loadedSessions = sessions.size;
+    storeDiagnostics.saveErrors.length = 0;
+    console.info("[session-store] persisted", { reason, path: sessionStorePath, sessions: sessions.size });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown store save error";
+    storeDiagnostics.saveErrors.push(message);
+    console.error("[session-store] persist failed", { reason, path: sessionStorePath, error: message });
+  }
+}
+
+export function initializeSessionStore(options: { storagePath?: string } = {}): void {
+  if (options.storagePath?.trim()) {
+    sessionStorePath = path.resolve(options.storagePath.trim());
+  } else if (!path.isAbsolute(sessionStorePath)) {
+    sessionStorePath = path.resolve(sessionStorePath);
+  }
+
+  sessions.clear();
+  storeDiagnostics.initialized = true;
+  storeDiagnostics.storagePath = sessionStorePath;
+  storeDiagnostics.loadedSessions = 0;
+  storeDiagnostics.loadErrors.length = 0;
+  storeDiagnostics.saveErrors.length = 0;
+
+  if (!existsSync(sessionStorePath)) {
+    storeInitialized = true;
+    console.info("[session-store] initialized empty store", { path: sessionStorePath });
+    return;
+  }
+
+  try {
+    const raw = readFileSync(sessionStorePath, "utf8");
+    const decoded = JSON.parse(raw) as unknown;
+    const parsed = persistedStoreSchema.parse(decoded);
+    for (const record of parsed.sessions) {
+      sessions.set(record.id, restoreSession(record));
+    }
+    storeInitialized = true;
+    storeDiagnostics.loadedSessions = sessions.size;
+    console.info("[session-store] recovered sessions", { path: sessionStorePath, sessions: sessions.size });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown store load error";
+    storeDiagnostics.loadErrors.push(message);
+    console.error("[session-store] recovery failed", { path: sessionStorePath, error: message });
+    try {
+      const backupPath = `${sessionStorePath}.corrupt-${Date.now()}`;
+      renameSync(sessionStorePath, backupPath);
+      console.error("[session-store] corrupt store moved aside", { from: sessionStorePath, to: backupPath });
+    } catch (renameError) {
+      const renameMessage = renameError instanceof Error ? renameError.message : "Unknown rename error";
+      storeDiagnostics.loadErrors.push(renameMessage);
+      console.error("[session-store] failed to move corrupt store", {
+        path: sessionStorePath,
+        error: renameMessage
+      });
+    }
+    storeInitialized = true;
+  }
+}
+
+function ensureSessionStoreInitialized(): void {
+  if (!storeInitialized) {
+    initializeSessionStore();
+  }
+}
+
+export function getSessionStoreDiagnostics(): SessionStoreDiagnostics {
+  return {
+    initialized: storeDiagnostics.initialized,
+    storagePath: storeDiagnostics.storagePath,
+    loadedSessions: storeDiagnostics.loadedSessions,
+    loadErrors: [...storeDiagnostics.loadErrors],
+    saveErrors: [...storeDiagnostics.saveErrors]
+  };
+}
+
+export function resetSessionStoreForTests(): void {
+  sessions.clear();
+  storeInitialized = false;
+  storeDiagnostics.initialized = false;
+  storeDiagnostics.loadedSessions = 0;
+  storeDiagnostics.loadErrors.length = 0;
+  storeDiagnostics.saveErrors.length = 0;
+}
+
 export function createOrContinueSession(input: PlanSessionInput): TaskSessionRecord {
+  ensureSessionStoreInitialized();
   if (input.sessionId) {
     const existing = sessions.get(input.sessionId);
     if (existing) {
@@ -101,6 +348,7 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
       existing.defaultVerificationCommand = input.verificationCommand;
       existing.defaultBrowserVerification = input.browserVerification;
       existing.updatedAt = nowIso();
+      persistSessions("continue-session");
       return existing;
     }
   }
@@ -121,14 +369,54 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
     governor: new ToolGovernor()
   };
   sessions.set(id, session);
+  persistSessions("create-session");
   return session;
 }
 
 export function getSession(sessionId: string): TaskSessionRecord | null {
+  ensureSessionStoreInitialized();
   return sessions.get(sessionId) ?? null;
 }
 
+export function getLatestSessionForRepoPath(repoPath: string): TaskSessionRecord | null {
+  ensureSessionStoreInitialized();
+  const resolvedRepoPath = path.resolve(repoPath);
+  const matches = Array.from(sessions.values()).filter(
+    (session) => path.resolve(session.repoPath) === resolvedRepoPath
+  );
+  if (!matches.length) {
+    return null;
+  }
+  matches.sort((a, b) => {
+    const aTime = Date.parse(a.updatedAt);
+    const bTime = Date.parse(b.updatedAt);
+    return bTime - aTime;
+  });
+  return matches[0] ?? null;
+}
+
+export function getLatestSessionResultSnapshot(sessionId: string): {
+  sessionId: string;
+  status: SessionStatus;
+  latestResult: SessionResultSnapshot | null;
+  pendingApprovals: PendingApproval[];
+} | null {
+  ensureSessionStoreInitialized();
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return null;
+  }
+
+  return {
+    sessionId: session.id,
+    status: session.status,
+    latestResult: session.latestResult,
+    pendingApprovals: listPendingApprovals(session.id)
+  };
+}
+
 export function listPendingApprovals(sessionId: string): PendingApproval[] {
+  ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
   if (!session) {
     return [];
@@ -141,6 +429,7 @@ export function recordPlanResult(
   sessionId: string,
   input: PlanResultInput
 ): { session: TaskSessionRecord; createdApproval: PendingApproval | null } {
+  ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
   if (!session) {
     throw new Error(`Session not found: ${sessionId}`);
@@ -200,6 +489,7 @@ export function recordPlanResult(
   }
 
   session.updatedAt = nowIso();
+  persistSessions("record-plan-result");
   return { session, createdApproval };
 }
 
@@ -208,6 +498,7 @@ export function decideApproval(
   approvalId: string,
   decision: ApprovalDecision
 ): PendingApproval {
+  ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
   if (!session) {
     throw new Error(`Session not found: ${sessionId}`);
@@ -235,6 +526,7 @@ export function decideApproval(
 
   approval.decidedAt = nowIso();
   session.updatedAt = nowIso();
+  persistSessions("decide-approval");
   return approval;
 }
 
@@ -278,6 +570,7 @@ export async function resumeSession(
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
 }> {
+  ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
   if (!session) {
     throw new Error(`Session not found: ${sessionId}`);
@@ -285,6 +578,7 @@ export async function resumeSession(
 
   const approval = session.pendingApprovals.find((item) => item.status === "approved");
   if (!approval) {
+    persistSessions("resume-no-approved-action");
     return {
       session,
       applied: false,
@@ -316,6 +610,7 @@ export async function resumeSession(
     : null;
 
   if (decision.result !== "auto-approved") {
+    persistSessions("resume-policy-blocked");
     return {
       session,
       applied: false,
@@ -329,6 +624,7 @@ export async function resumeSession(
     approval.status = "cancelled";
     session.status = "failed";
     session.updatedAt = nowIso();
+    persistSessions("resume-path-outside-repo");
     return {
       session,
       applied: false,
@@ -343,6 +639,7 @@ export async function resumeSession(
     approval.status = "cancelled";
     session.status = "failed";
     session.updatedAt = nowIso();
+    persistSessions("resume-invalid-before-snippet");
     return {
       session,
       applied: false,
@@ -358,6 +655,7 @@ export async function resumeSession(
     approval.status = "cancelled";
     session.status = "failed";
     session.updatedAt = nowIso();
+    persistSessions("resume-safe-apply-failed");
     return {
       session,
       applied: false,
@@ -521,6 +819,7 @@ export async function resumeSession(
         toolGovernorAudit: session.governor.getAuditRecords()
       }
     : null;
+  persistSessions("resume-session-applied");
 
   const commandMessage = !verificationCommand
     ? "no terminal verification command"

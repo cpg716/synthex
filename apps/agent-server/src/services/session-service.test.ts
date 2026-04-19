@@ -7,8 +7,11 @@ import type { PatchPreview, TaskPlan } from "@local-cursor/shared";
 import {
   createOrContinueSession,
   decideApproval,
+  getLatestSessionResultSnapshot,
+  initializeSessionStore,
   listPendingApprovals,
   recordPlanResult,
+  resetSessionStoreForTests,
   resumeSession
 } from "./session-service.js";
 
@@ -192,4 +195,54 @@ test("approved apply can run bounded browser verification", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("session store supports persistence write/read cycle", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "session-store-cycle-"));
+  const storePath = path.join(root, "sessions.json");
+  const repoPath = path.join(root, "repo");
+  await fs.mkdir(repoPath, { recursive: true });
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const s = 1;\n", "utf8");
+
+  resetSessionStoreForTests();
+  initializeSessionStore({ storagePath: storePath });
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+  recordPlanResult(session.id, {
+    classification: {},
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const s = 1;\n", "const s = 2;\n"),
+    executionTrace: {
+      traceId: "trace-store-cycle",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  resetSessionStoreForTests();
+  initializeSessionStore({ storagePath: storePath });
+
+  const recovered = getLatestSessionResultSnapshot(session.id);
+  assert.ok(recovered);
+  assert.equal(recovered?.latestResult?.plan.summary, "summary");
+  assert.equal(recovered?.pendingApprovals.length, 1);
 });

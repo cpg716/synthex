@@ -1,4 +1,4 @@
-import { mapPlanResponseToZed, mapResumeResponseToZed } from "./message-mapper.js";
+import { mapLatestResultSnapshot, mapPlanResponseToZed, mapResumeResponseToZed } from "./message-mapper.js";
 import { AgentServerClient, type AgentServerClientConfig } from "../transport/agent-server-client.js";
 import { buildTaskWithEditorContext } from "../utils/context-prompt.js";
 import type { AgentSessionApprovalsResponse, ZedResumeResult, ZedSessionStartResult, ZedTaskRequest } from "../types.js";
@@ -103,5 +103,25 @@ export class ZedSessionBridge {
     });
     this.activeSessionId = resumed.sessionId;
     return mapResumeResponseToZed(resumed);
+  }
+
+  async getLatestSessionResult(input?: {
+    sessionId?: string;
+    repoPath?: string;
+  }): Promise<{ sessionId: string; latest: unknown }> {
+    const resolvedSessionId = input?.sessionId ?? this.activeSessionId;
+    const latest = await this.client.getLatestSessionResult({
+      sessionId: resolvedSessionId ?? undefined,
+      repoPath: input?.repoPath
+    });
+    this.activeSessionId = latest.sessionId;
+    if (input?.repoPath) {
+      this.sessionByWorkspace.set(input.repoPath, latest.sessionId);
+    }
+
+    return {
+      sessionId: latest.sessionId,
+      latest: mapLatestResultSnapshot(latest.latestResult)
+    };
   }
 }

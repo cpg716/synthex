@@ -67,3 +67,32 @@ test("AgentServerClient maps approval decision endpoint", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("AgentServerClient maps latest session result endpoints", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (input) => {
+    urls.push(String(input));
+    return {
+      ok: true,
+      json: async () => ({
+        sessionId: "sess-2",
+        status: "awaiting_approval",
+        latestResult: null,
+        pendingApprovals: []
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const client = new AgentServerClient({ baseUrl: "http://localhost:8787" });
+    await client.getLatestSessionResult({ sessionId: "sess-2" });
+    await client.getLatestSessionResult({ repoPath: "/repo" });
+    assert.deepEqual(urls, [
+      "http://localhost:8787/sessions/sess-2/result",
+      "http://localhost:8787/sessions/latest?repoPath=%2Frepo"
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

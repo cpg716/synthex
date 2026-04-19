@@ -1,4 +1,5 @@
 import type {
+  AgentLatestSessionResponse,
   AgentPlanResponse,
   AgentResumeResponse,
   AgentSessionApprovalsResponse,
@@ -78,6 +79,24 @@ export class AgentServerClient {
       method: "POST",
       body: JSON.stringify(body)
     });
+  }
+
+  async getLatestSessionResult(input: {
+    sessionId?: string;
+    repoPath?: string;
+  }): Promise<AgentLatestSessionResponse> {
+    if (input.sessionId) {
+      return this.request<AgentLatestSessionResponse>(`/sessions/${encodeURIComponent(input.sessionId)}/result`, {
+        method: "GET"
+      });
+    }
+    if (input.repoPath) {
+      const query = `repoPath=${encodeURIComponent(input.repoPath)}`;
+      return this.request<AgentLatestSessionResponse>(`/sessions/latest?${query}`, {
+        method: "GET"
+      });
+    }
+    throw new Error("Either sessionId or repoPath is required for latest result lookup.");
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {

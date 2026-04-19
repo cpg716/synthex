@@ -50,6 +50,13 @@ export interface RuntimeBridge {
     browserVerification: unknown;
     latest: unknown;
   }>;
+  getLatestSessionResult(input?: {
+    sessionId?: string;
+    repoPath?: string;
+  }): Promise<{
+    sessionId: string;
+    latest: unknown;
+  }>;
 }
 
 export interface AcpRuntimeOptions {
@@ -219,26 +226,34 @@ export class AcpRuntime {
         }
 
         case "get_latest_session_result": {
-          const sessionId =
+          const cachedSessionId =
             request.payload.sessionId ??
             (request.payload.repoPath ? this.bridge.getSessionIdForWorkspace(request.payload.repoPath) : null);
-          if (!sessionId) {
-            const missing = toError("MISSING_SESSION_ID", "No session id available for latest result lookup.");
-            safeEmit({ type: "runtime_error", requestId: request.requestId, error: missing });
+          const cachedLatest = cachedSessionId ? this.latestBySession.get(cachedSessionId) ?? null : null;
+          if (cachedSessionId && cachedLatest !== null) {
             return {
-              ok: false,
+              ok: true,
               requestId: request.requestId,
               type: request.type,
-              error: missing
+              data: {
+                sessionId: cachedSessionId,
+                latest: cachedLatest
+              }
             };
           }
+
+          const latest = await this.bridge.getLatestSessionResult({
+            sessionId: request.payload.sessionId,
+            repoPath: request.payload.repoPath
+          });
+          this.latestBySession.set(latest.sessionId, latest.latest);
           return {
             ok: true,
             requestId: request.requestId,
             type: request.type,
             data: {
-              sessionId,
-              latest: this.latestBySession.get(sessionId) ?? null
+              sessionId: latest.sessionId,
+              latest: latest.latest
             }
           };
         }

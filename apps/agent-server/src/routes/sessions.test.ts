@@ -249,3 +249,122 @@ test("session resume response includes browser verification result", async () =>
     await app.close();
   }
 });
+
+test("session persistence recovers pending approvals and latest result after restart", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-recovery-"));
+  const storePath = path.join(rootPath, "sessions.json");
+  const repoPath = path.join(rootPath, "repo");
+  await fs.mkdir(repoPath, { recursive: true });
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const p = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          filePath: entryFile,
+          beforeSnippet: "const p = 1;\n",
+          afterSnippet: "const p = 2;\n",
+          rationale: "r",
+          confidence: 0.8
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app1 = await createApp({ sessionStorePath: storePath });
+  let sessionId = "";
+  let approvalId = "";
+  try {
+    const planned = await app1.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", entryFile }
+    });
+    assert.equal(planned.statusCode, 200);
+    const body = planned.json() as any;
+    sessionId = body.sessionId as string;
+    approvalId = body.pendingApproval?.id as string;
+    assert.ok(sessionId);
+    assert.ok(approvalId);
+  } finally {
+    await app1.close();
+  }
+
+  const app2 = await createApp({ sessionStorePath: storePath });
+  try {
+    const approvals = await app2.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/approvals`
+    });
+    assert.equal(approvals.statusCode, 200);
+    const approvalsBody = approvals.json() as any;
+    assert.equal(approvalsBody.pendingApprovals?.length, 1);
+
+    const latest = await app2.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/result`
+    });
+    assert.equal(latest.statusCode, 200);
+    const latestBody = latest.json() as any;
+    assert.equal(latestBody.latestResult?.plan?.summary, "s");
+
+    await app2.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${approvalId}`,
+      payload: { decision: "approve" }
+    });
+
+    const resumed = await app2.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {}
+    });
+    assert.equal(resumed.statusCode, 200);
+    const resumedBody = resumed.json() as any;
+    assert.equal(resumedBody.applied, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app2.close();
+  }
+});
+
+test("session recovery status reports corrupt store errors", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-corrupt-"));
+  const storePath = path.join(rootPath, "sessions.json");
+  await fs.writeFile(storePath, "{bad", "utf8");
+
+  const app = await createApp({ sessionStorePath: storePath });
+  try {
+    const status = await app.inject({
+      method: "GET",
+      url: "/sessions/recovery/status"
+    });
+    assert.equal(status.statusCode, 200);
+    const body = status.json() as any;
+    assert.equal(body.initialized, true);
+    assert.equal(Array.isArray(body.loadErrors), true);
+    assert.equal(body.loadErrors.length > 0, true);
+  } finally {
+    await app.close();
+  }
+});

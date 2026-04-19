@@ -85,6 +85,15 @@ Near-live host flow validation:
 pnpm --filter @local-cursor/zed-adapter validate:host-flow
 ```
 
+Durable session state (agent-server):
+
+- default: `~/.local-cursor/agent-server/sessions.v1.json`
+- override: `AGENT_SESSION_STORE_PATH=/absolute/path/to/sessions.json`
+- recovery status endpoint: `GET /sessions/recovery/status`
+- latest recovered result endpoints:
+  - `GET /sessions/:sessionId/result`
+  - `GET /sessions/latest?repoPath=...`
+
 What remains before full editor-native UX:
 
 - direct wiring to real Zed ACP host framing/launch contract

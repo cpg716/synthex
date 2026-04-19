@@ -194,6 +194,42 @@ VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @local-cu
 
 - No Zed fork.
 - No custom plugin ecosystem.
-- No persistence in the adapter.
-- Agent server remains the source of truth for sessions, approvals, and traces.
+- Adapter runtime cache remains in-memory, but it now falls back to persisted agent-server session state for latest-result recovery.
+- Agent server remains the source of truth for sessions, approvals, traces, and recovery data.
 - Real Zed host framing beyond current ACP-like assumptions still requires final in-editor validation.
+
+## Durable Session State + Recovery (Current Milestone)
+
+`apps/agent-server` now persists session state to local disk and reloads it on startup.
+
+Default storage path:
+
+- `~/.local-cursor/agent-server/sessions.v1.json`
+- override with `AGENT_SESSION_STORE_PATH`
+
+Persisted fields include:
+
+- session id
+- repo/workspace association (`repoPath`)
+- task/session status
+- latest mapped result
+- pending approvals and approval decisions
+- key trace/audit artifacts embedded in latest result
+
+Recovery behavior:
+
+1. Agent-server loads persisted sessions at startup.
+2. Pending approvals remain queryable.
+3. Latest session result is available via:
+   - `GET /sessions/:sessionId/result`
+   - `GET /sessions/latest?repoPath=...`
+4. Resume flow can continue after restart if approval/session state is sufficient.
+5. Corrupt state is handled safely:
+   - load error is reported in logs and `GET /sessions/recovery/status`
+   - corrupt file is moved aside as `*.corrupt-<timestamp>`
+
+Cleanup/reset workflow (local development):
+
+1. Stop `agent-server`.
+2. Remove the state file (`~/.local-cursor/agent-server/sessions.v1.json`) or custom path file.
+3. Restart `agent-server`.

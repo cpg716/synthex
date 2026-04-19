@@ -142,6 +142,13 @@ export interface AgentResumeResponse {
   latestResult: Omit<AgentPlanResponse, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
 }
 
+export interface AgentLatestSessionResponse {
+  sessionId: string;
+  status: string;
+  latestResult: AgentResumeResponse["latestResult"];
+  pendingApprovals: PendingApprovalShape[];
+}
+
 export interface ZedTaskRequest {
   sessionId?: string;
   task: string;

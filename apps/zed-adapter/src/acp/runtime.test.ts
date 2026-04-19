@@ -49,6 +49,10 @@ test("ACP runtime routes start_task and emits accepted/running/result events", a
       terminalVerification: null,
       browserVerification: null,
       latest: null
+    }),
+    getLatestSessionResult: async () => ({
+      sessionId: "sess-1",
+      latest: null
     })
   };
 
@@ -90,6 +94,10 @@ test("ACP runtime handles initialize handshake request", async () => {
       terminalVerification: null,
       browserVerification: null,
       latest: null
+    }),
+    getLatestSessionResult: async () => ({
+      sessionId: "sess-1",
+      latest: null
     })
   };
 
@@ -129,7 +137,10 @@ test("ACP runtime returns structured missing-session error", async () => {
       terminalVerification: null,
       browserVerification: null,
       latest: null
-    })
+    }),
+    getLatestSessionResult: async () => {
+      throw new Error("No active session available for latest result lookup.");
+    }
   };
 
   const runtime = new AcpRuntime({ bridge });
@@ -162,6 +173,10 @@ test("ACP runtime maps approval mismatch error", async () => {
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
+      latest: null
+    }),
+    getLatestSessionResult: async () => ({
+      sessionId: "sess-y",
       latest: null
     })
   };
@@ -197,6 +212,12 @@ test("ACP runtime emits resumed_result_available and supports latest result look
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
+      latest: {
+        plan: buildTaskResult("sess-z").plan
+      }
+    }),
+    getLatestSessionResult: async () => ({
+      sessionId: "sess-z",
       latest: {
         plan: buildTaskResult("sess-z").plan
       }
@@ -241,6 +262,10 @@ test("ACP runtime returns malformed bridge response error", async () => {
       terminalVerification: null,
       browserVerification: null,
       latest: null
+    }),
+    getLatestSessionResult: async () => ({
+      sessionId: "sess-m",
+      latest: null
     })
   };
 
@@ -257,5 +282,51 @@ test("ACP runtime returns malformed bridge response error", async () => {
   assert.equal(response.ok, false);
   if (!response.ok) {
     assert.equal(response.error.code, "MALFORMED_BRIDGE_RESPONSE");
+  }
+});
+
+test("ACP runtime can fetch latest recovered result from bridge when cache is empty", async () => {
+  let bridgeLatestCalls = 0;
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => null,
+    ensureSession: async () => ({ sessionId: "sess-recovered", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => buildTaskResult("sess-recovered"),
+    listPendingApprovals: async () => ({ sessionId: "sess-recovered", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => ({ sessionId: "sess-recovered", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-recovered",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    }),
+    getLatestSessionResult: async () => {
+      bridgeLatestCalls += 1;
+      return {
+        sessionId: "sess-recovered",
+        latest: {
+          plan: buildTaskResult("sess-recovered").plan
+        }
+      };
+    }
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const latest = await runtime.handleRequest({
+    requestId: "r-recovered",
+    type: "get_latest_session_result",
+    payload: {
+      repoPath: "/repo"
+    }
+  });
+
+  assert.equal(latest.ok, true);
+  assert.equal(bridgeLatestCalls, 1);
+  if (latest.ok) {
+    const data = latest.data as Record<string, unknown>;
+    assert.equal(data.sessionId, "sess-recovered");
   }
 });

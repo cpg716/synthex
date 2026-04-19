@@ -4,6 +4,9 @@ import {
   createOrContinueSession,
   decideApproval,
   getSession,
+  getLatestSessionForRepoPath,
+  getLatestSessionResultSnapshot,
+  getSessionStoreDiagnostics,
   listPendingApprovals,
   resumeSession
 } from "../services/session-service.js";
@@ -45,6 +48,20 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     });
   });
 
+  app.get("/sessions/latest", async (request, reply) => {
+    const query = z.object({ repoPath: z.string().min(1) }).parse(request.query);
+    const session = getLatestSessionForRepoPath(query.repoPath);
+    if (!session) {
+      return reply.status(404).send({ error: "Session not found for repoPath" });
+    }
+    return reply.send({
+      sessionId: session.id,
+      status: session.status,
+      latestResult: session.latestResult,
+      pendingApprovals: listPendingApprovals(session.id)
+    });
+  });
+
   app.get("/sessions/:sessionId/approvals", async (request, reply) => {
     const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
     const session = getSession(params.sessionId);
@@ -56,6 +73,15 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       status: session.status,
       pendingApprovals: listPendingApprovals(session.id)
     });
+  });
+
+  app.get("/sessions/:sessionId/result", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const result = getLatestSessionResultSnapshot(params.sessionId);
+    if (!result) {
+      return reply.status(404).send({ error: "Session not found" });
+    }
+    return reply.send(result);
   });
 
   app.post("/sessions/:sessionId/approvals/:approvalId", async (request, reply) => {
@@ -103,5 +129,9 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         error: error instanceof Error ? error.message : "Session not found"
       });
     }
+  });
+
+  app.get("/sessions/recovery/status", async (_request, reply) => {
+    return reply.send(getSessionStoreDiagnostics());
   });
 }

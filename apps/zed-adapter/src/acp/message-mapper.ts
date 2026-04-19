@@ -24,16 +24,20 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
     pendingApprovals: response.pendingApprovals,
     terminalVerification: response.verificationResult,
     browserVerification: response.browserVerificationResult,
-    latest: response.latestResult
-      ? {
-          plan: response.latestResult.plan,
-          patchPreview: response.latestResult.patchPreview,
-          executionTrace: response.latestResult.executionTrace,
-          contextTrace: response.latestResult.contextTrace,
-          toolGovernorAudit: response.latestResult.toolGovernorAudit,
-          terminalVerification: response.latestResult.verificationResult,
-          browserVerification: response.latestResult.browserVerificationResult
-        }
-      : null
+    latest: mapLatestResultSnapshot(response.latestResult)
   };
+}
+
+export function mapLatestResultSnapshot(latestResult: AgentResumeResponse["latestResult"]): ZedResumeResult["latest"] {
+  return latestResult
+    ? {
+        plan: latestResult.plan,
+        patchPreview: latestResult.patchPreview,
+        executionTrace: latestResult.executionTrace,
+        contextTrace: latestResult.contextTrace,
+        toolGovernorAudit: latestResult.toolGovernorAudit,
+        terminalVerification: latestResult.verificationResult,
+        browserVerification: latestResult.browserVerificationResult
+      }
+    : null;
 }
