@@ -16,7 +16,9 @@ export function createAgentManifest(): ZedAgentManifest {
       "approval_decide",
       "session_resume",
       "result_mapping",
-      "editor_context_handoff"
+      "editor_context_handoff",
+      "acp_runtime_request_routing",
+      "acp_update_event_emission"
     ]
   };
 }

@@ -13,6 +13,47 @@ Zed is used as the editor shell through ACP / external-agent integration before 
   - session resume
   - Zed-friendly response mapping
 
+## ACP Runtime Flow (Current Milestone)
+
+The adapter now includes a real ACP runtime transport layer:
+
+1. ACP/editor message enters `AcpTransport.handleMessage(...)`.
+2. Transport parses/validates request envelope (or returns structured error).
+3. Transport calls `AcpRuntime.handleRequest(...)`.
+4. Runtime routes by request type into `ZedSessionBridge`:
+   - `start_task`
+   - `continue_task`
+   - `list_approvals`
+   - `decide_approval`
+   - `resume_session`
+   - `get_latest_session_result`
+5. Runtime returns mapped response payload and caches latest per-session result.
+
+## Message + Update Pattern
+
+Runtime request shape is typed and request-id based.
+
+Runtime can emit lightweight update events through callback hooks:
+
+- `task_accepted`
+- `task_running`
+- `mapped_result_available`
+- `pending_approval_available`
+- `resumed_result_available`
+- `runtime_error`
+
+This is an incremental update abstraction that is compatible with future true streaming.
+
+## Error Handling
+
+Adapter runtime returns structured editor-friendly errors for:
+
+- missing session id
+- approval mismatch
+- bridge/agent-server failures
+- malformed bridge response
+- malformed ACP message payloads
+
 ## Context Handoff
 
 The adapter forwards practical editor context into task input:

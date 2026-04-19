@@ -1,0 +1,69 @@
+import { AcpRuntime } from "./runtime.js";
+import type { ZedRuntimeEvent, ZedRuntimeRequest, ZedRuntimeResponse } from "../types.js";
+
+export interface AcpTransportOptions {
+  runtime?: AcpRuntime;
+}
+
+export class AcpTransport {
+  private readonly runtime: AcpRuntime;
+
+  constructor(options: AcpTransportOptions = {}) {
+    this.runtime = options.runtime ?? new AcpRuntime();
+  }
+
+  async handleMessage(
+    input: ZedRuntimeRequest | string,
+    onEvent?: (event: ZedRuntimeEvent) => void
+  ): Promise<ZedRuntimeResponse> {
+    try {
+      const parsed = this.parseInput(input);
+      return this.runtime.handleRequest(parsed, onEvent);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Malformed ACP message.";
+      const fallbackType = typeof input === "string" ? "get_latest_session_result" : input.type;
+      const fallbackRequestId =
+        typeof input === "string" ? "unknown-request" : input.requestId;
+      const errorResponse: ZedRuntimeResponse = {
+        ok: false,
+        requestId: fallbackRequestId,
+        type: fallbackType,
+        error: {
+          code: "BRIDGE_FAILURE",
+          message,
+          details: typeof input === "string" ? input.slice(0, 200) : input
+        }
+      };
+      onEvent?.({
+        type: "runtime_error",
+        requestId: fallbackRequestId,
+        error: errorResponse.error
+      });
+      return errorResponse;
+    }
+  }
+
+  private parseInput(input: ZedRuntimeRequest | string): ZedRuntimeRequest {
+    if (typeof input !== "string") {
+      return input;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input);
+    } catch {
+      throw new Error("Malformed ACP message JSON.");
+    }
+
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("Malformed ACP message payload.");
+    }
+
+    const candidate = parsed as Record<string, unknown>;
+    if (typeof candidate.requestId !== "string" || typeof candidate.type !== "string") {
+      throw new Error("Malformed ACP message fields.");
+    }
+
+    return candidate as unknown as ZedRuntimeRequest;
+  }
+}

@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AcpRuntime } from "./runtime.js";
+import type { RuntimeBridge } from "./runtime.js";
+import type { ZedRuntimeEvent, ZedSessionStartResult } from "../types.js";
+
+function buildTaskResult(sessionId: string): ZedSessionStartResult {
+  return {
+    sessionId,
+    sessionStatus: "awaiting_approval",
+    plan: {
+      summary: "s",
+      assumptions: [],
+      candidateFiles: [],
+      steps: ["step"],
+      risks: [],
+      confidence: 0.5
+    },
+    patchPreview: null,
+    executionTrace: null,
+    contextTrace: null,
+    toolGovernorAudit: [],
+    terminalVerification: null,
+    browserVerification: null,
+    pendingApproval: null
+  };
+}
+
+test("ACP runtime routes start_task and emits accepted/running/result events", async () => {
+  const calls: string[] = [];
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => "sess-1",
+    ensureSession: async () => {
+      calls.push("ensure");
+      return { sessionId: "sess-1", status: "active", pendingApprovals: [] };
+    },
+    startOrContinueTask: async () => {
+      calls.push("start");
+      return buildTaskResult("sess-1");
+    },
+    listPendingApprovals: async () => ({ sessionId: "sess-1", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => ({ sessionId: "sess-1", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-1",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const events: ZedRuntimeEvent[] = [];
+  const response = await runtime.handleRequest(
+    {
+      requestId: "r1",
+      type: "start_task",
+      payload: {
+        task: "task",
+        editorContext: { repoPath: "/repo" }
+      }
+    },
+    (event) => events.push(event)
+  );
+
+  assert.equal(response.ok, true);
+  assert.deepEqual(calls, ["ensure", "start"]);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["task_accepted", "task_running", "mapped_result_available"]
+  );
+});
+
+test("ACP runtime returns structured missing-session error", async () => {
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => null,
+    ensureSession: async () => ({ sessionId: "sess-x", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => buildTaskResult("sess-x"),
+    listPendingApprovals: async () => {
+      throw new Error("No active session available for approvals.");
+    },
+    decideApproval: async () => ({ sessionId: "sess-x", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-x",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const response = await runtime.handleRequest({
+    requestId: "r2",
+    type: "list_approvals",
+    payload: {}
+  });
+
+  assert.equal(response.ok, false);
+  if (!response.ok) {
+    assert.equal(response.error.code, "MISSING_SESSION_ID");
+  }
+});
+
+test("ACP runtime maps approval mismatch error", async () => {
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => "sess-y",
+    ensureSession: async () => ({ sessionId: "sess-y", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => buildTaskResult("sess-y"),
+    listPendingApprovals: async () => ({ sessionId: "sess-y", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => {
+      throw new Error("Approval not found: approval-123");
+    },
+    resumeSession: async () => ({
+      sessionId: "sess-y",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const response = await runtime.handleRequest({
+    requestId: "r3",
+    type: "decide_approval",
+    payload: {
+      approvalId: "approval-123",
+      decision: "approve"
+    }
+  });
+
+  assert.equal(response.ok, false);
+  if (!response.ok) {
+    assert.equal(response.error.code, "APPROVAL_MISMATCH");
+  }
+});
+
+test("ACP runtime emits resumed_result_available and supports latest result lookup", async () => {
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => "sess-z",
+    ensureSession: async () => ({ sessionId: "sess-z", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => buildTaskResult("sess-z"),
+    listPendingApprovals: async () => ({ sessionId: "sess-z", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => ({ sessionId: "sess-z", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-z",
+      status: "applied",
+      applied: true,
+      message: "resumed",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: {
+        plan: buildTaskResult("sess-z").plan
+      }
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const events: ZedRuntimeEvent[] = [];
+  const resumed = await runtime.handleRequest(
+    {
+      requestId: "r4",
+      type: "resume_session",
+      payload: {}
+    },
+    (event) => events.push(event)
+  );
+
+  assert.equal(resumed.ok, true);
+  assert.deepEqual(events.map((event) => event.type), ["resumed_result_available"]);
+
+  const latest = await runtime.handleRequest({
+    requestId: "r5",
+    type: "get_latest_session_result",
+    payload: { repoPath: "/repo" }
+  });
+  assert.equal(latest.ok, true);
+});
+
+test("ACP runtime returns malformed bridge response error", async () => {
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => "sess-m",
+    ensureSession: async () => ({ sessionId: "sess-m", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => ({ sessionStatus: "broken" } as unknown as ZedSessionStartResult),
+    listPendingApprovals: async () => ({ sessionId: "sess-m", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => ({ sessionId: "sess-m", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-m",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const response = await runtime.handleRequest({
+    requestId: "r6",
+    type: "continue_task",
+    payload: {
+      task: "task",
+      editorContext: { repoPath: "/repo" }
+    }
+  });
+
+  assert.equal(response.ok, false);
+  if (!response.ok) {
+    assert.equal(response.error.code, "MALFORMED_BRIDGE_RESPONSE");
+  }
+});

@@ -173,3 +173,110 @@ export interface ZedResumeResult {
   browserVerification: BrowserVerificationShape | null;
   latest: Omit<ZedSessionStartResult, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
 }
+
+export type ZedRuntimeRequest =
+  | {
+      requestId: string;
+      type: "start_task";
+      payload: ZedTaskRequest;
+    }
+  | {
+      requestId: string;
+      type: "continue_task";
+      payload: ZedTaskRequest;
+    }
+  | {
+      requestId: string;
+      type: "list_approvals";
+      payload: {
+        sessionId?: string;
+      };
+    }
+  | {
+      requestId: string;
+      type: "decide_approval";
+      payload: {
+        sessionId?: string;
+        approvalId: string;
+        decision: "approve" | "deny" | "cancel";
+      };
+    }
+  | {
+      requestId: string;
+      type: "resume_session";
+      payload: {
+        sessionId?: string;
+        verificationCommand?: string;
+        browserVerification?: BrowserVerificationInput;
+      };
+    }
+  | {
+      requestId: string;
+      type: "get_latest_session_result";
+      payload: {
+        sessionId?: string;
+        repoPath?: string;
+      };
+    };
+
+export interface ZedRuntimeError {
+  code:
+    | "UNKNOWN_REQUEST_TYPE"
+    | "MISSING_SESSION_ID"
+    | "APPROVAL_MISMATCH"
+    | "BRIDGE_FAILURE"
+    | "MALFORMED_BRIDGE_RESPONSE";
+  message: string;
+  details?: unknown;
+}
+
+export type ZedRuntimeResponse =
+  | {
+      ok: true;
+      requestId: string;
+      type: ZedRuntimeRequest["type"];
+      data: unknown;
+    }
+  | {
+      ok: false;
+      requestId: string;
+      type: ZedRuntimeRequest["type"];
+      error: ZedRuntimeError;
+    };
+
+export type ZedRuntimeEvent =
+  | {
+      type: "task_accepted";
+      requestId: string;
+      sessionId?: string;
+      detail?: string;
+    }
+  | {
+      type: "task_running";
+      requestId: string;
+      sessionId?: string;
+      detail?: string;
+    }
+  | {
+      type: "mapped_result_available";
+      requestId: string;
+      sessionId: string;
+      detail?: string;
+    }
+  | {
+      type: "pending_approval_available";
+      requestId: string;
+      sessionId: string;
+      detail?: string;
+    }
+  | {
+      type: "resumed_result_available";
+      requestId: string;
+      sessionId: string;
+      detail?: string;
+    }
+  | {
+      type: "runtime_error";
+      requestId: string;
+      error: ZedRuntimeError;
+    };
