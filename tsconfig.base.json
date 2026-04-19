@@ -1,0 +1,65 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "strict": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "sourceMap": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "baseUrl": ".",
+    "paths": {
+      "@local-cursor/shared": [
+        "packages/shared/src/index.ts"
+      ],
+      "@local-cursor/config": [
+        "packages/config/src/index.ts"
+      ],
+      "@local-cursor/prompts": [
+        "packages/prompts/src/index.ts"
+      ],
+      "@local-cursor/lmstudio": [
+        "packages/lmstudio/src/index.ts"
+      ],
+      "@local-cursor/planner": [
+        "packages/planner/src/index.ts"
+      ],
+      "@local-cursor/executor": [
+        "packages/executor/src/index.ts"
+      ],
+      "@local-cursor/context": [
+        "packages/context/src/index.ts"
+      ],
+      "@local-cursor/repo-index": [
+        "packages/repo-index/src/index.ts"
+      ],
+      "@local-cursor/tools": [
+        "packages/tools/src/index.ts"
+      ],
+      "@local-cursor/tool-governor": [
+        "packages/tool-governor/src/index.ts"
+      ],
+      "@local-cursor/diff-engine": [
+        "packages/diff-engine/src/index.ts"
+      ],
+      "@local-cursor/memory": [
+        "packages/memory/src/index.ts"
+      ],
+      "@local-cursor/control-model": [
+        "packages/control-model/src/index.ts"
+      ],
+      "@local-cursor/language-intelligence": [
+        "packages/language-intelligence/src/index.ts"
+      ]
+    }
+  }
+}
