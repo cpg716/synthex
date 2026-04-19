@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/agent-server",
+  "name": "@synthex/agent-server",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -15,16 +15,16 @@
     "@fastify/cors": "^10.0.0",
     "fastify": "^5.0.0",
     "zod": "^3.24.0",
-    "@local-cursor/shared": "workspace:*",
-    "@local-cursor/config": "workspace:*",
-    "@local-cursor/planner": "workspace:*",
-    "@local-cursor/executor": "workspace:*",
-    "@local-cursor/context": "workspace:*",
-    "@local-cursor/tools": "workspace:*",
-    "@local-cursor/lmstudio": "workspace:*",
-    "@local-cursor/memory": "workspace:*",
-    "@local-cursor/control-model": "workspace:*",
-    "@local-cursor/language-intelligence": "workspace:*",
-    "@local-cursor/tool-governor": "workspace:*"
+    "@synthex/shared": "workspace:*",
+    "@synthex/config": "workspace:*",
+    "@synthex/planner": "workspace:*",
+    "@synthex/executor": "workspace:*",
+    "@synthex/context": "workspace:*",
+    "@synthex/tools": "workspace:*",
+    "@synthex/lmstudio": "workspace:*",
+    "@synthex/memory": "workspace:*",
+    "@synthex/control-model": "workspace:*",
+    "@synthex/language-intelligence": "workspace:*",
+    "@synthex/tool-governor": "workspace:*"
   }
 }

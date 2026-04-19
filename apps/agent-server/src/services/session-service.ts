@@ -22,9 +22,9 @@ import type {
   VerificationResult,
   WorkflowKind,
   WorkflowProfile
-} from "@local-cursor/shared";
-import { ToolGovernor } from "@local-cursor/tool-governor";
-import { runBrowserVerification, runVerificationCommand } from "@local-cursor/tools";
+} from "@synthex/shared";
+import { ToolGovernor } from "@synthex/tool-governor";
+import { runBrowserVerification, runVerificationCommand } from "@synthex/tools";
 import { z } from "zod";
 import {
   resolveVerificationPolicy,
@@ -103,7 +103,7 @@ export interface PlanResultInput {
 }
 
 const sessions = new Map<string, TaskSessionRecord>();
-const DEFAULT_SESSION_STORE_PATH = path.join(os.homedir(), ".local-cursor", "agent-server", "sessions.v1.json");
+const DEFAULT_SESSION_STORE_PATH = path.join(os.homedir(), ".synthex", "agent-server", "sessions.v1.json");
 
 const taskPlanSchema = z.object({
   summary: z.string(),
@@ -310,8 +310,8 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
   });
   const recoveredUnified = input.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
     policyDecision: recoveredPolicy,
-    terminalVerification: input.latestResult?.verificationResult ?? null,
-    browserVerification: input.latestResult?.browserVerificationResult ?? null
+    terminalVerification: (input.latestResult?.verificationResult ?? null) as VerificationResult | null,
+    browserVerification: (input.latestResult?.browserVerificationResult ?? null) as BrowserVerificationResult | null
   });
 
   return {

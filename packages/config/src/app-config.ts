@@ -1,1 +1,1 @@
-export const appConfig = { name: "local-cursor" } as const;
+export const appConfig = { name: "synthex" } as const;

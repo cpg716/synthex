@@ -1,4 +1,4 @@
-# Local Cursor (Working Name)
+# Synthex
 
 A local-first, agentic coding system designed to match or exceed Cursor-style workflows using:
 
@@ -46,8 +46,8 @@ The first editor-shell bridge lives in `apps/zed-adapter` and connects Zed ACP-f
 Run:
 
 ```bash
-pnpm --filter @local-cursor/agent-server dev
-pnpm --filter @local-cursor/zed-adapter start
+pnpm --filter @synthex/agent-server dev
+pnpm --filter @synthex/zed-adapter start
 ```
 
 Optional:
@@ -59,7 +59,7 @@ export AGENT_SERVER_URL=http://localhost:8787
 Validate stdio ACP boundary:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter validate:stdio
+pnpm --filter @synthex/zed-adapter validate:stdio
 ```
 
 Packaging metadata for near-real Zed external-agent install flow:
@@ -82,12 +82,12 @@ Installable/host-validation assets:
 Near-live host flow validation:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter validate:host-flow
+pnpm --filter @synthex/zed-adapter validate:host-flow
 ```
 
 Durable session state (agent-server):
 
-- default: `~/.local-cursor/agent-server/sessions.v1.json`
+- default: `~/.synthex/agent-server/sessions.v1.json`
 - override: `AGENT_SESSION_STORE_PATH=/absolute/path/to/sessions.json`
 - recovery status endpoint: `GET /sessions/recovery/status`
 - latest recovered result endpoints:

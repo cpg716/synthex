@@ -7,9 +7,9 @@ export interface ZedAgentManifest {
 
 export function createAgentManifest(): ZedAgentManifest {
   return {
-    name: "local-cursor-zed-adapter",
+    name: "synthex-zed-adapter",
     version: "0.0.1",
-    description: "Bridge between Zed ACP/editor context and local-cursor agent-server session/task APIs.",
+    description: "Bridge between Zed ACP/editor context and synthex agent-server session/task APIs.",
     capabilities: [
       "task_session_start_or_continue",
       "approval_list",

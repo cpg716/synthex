@@ -1,4 +1,4 @@
-import type { ContextPruneResult } from "@local-cursor/shared";
+import type { ContextPruneResult } from "@synthex/shared";
 
 export function pruneContext(files: string[], summaries: string[]): ContextPruneResult {
   return {

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import { grepSearchTool } from "./grep-search.js";
+
+const repoRoot = path.resolve(import.meta.dirname, "../../../../");
 
 test("grepSearchTool returns matches for known symbol", async () => {
   const result = await grepSearchTool({
     query: "createPlan",
-    path: "/Users/cpg/local-cursor/packages/planner/src",
+    path: path.join(repoRoot, "packages/planner/src"),
     maxResults: 5
   });
 
@@ -17,7 +20,7 @@ test("grepSearchTool returns matches for known symbol", async () => {
 test("grepSearchTool handles empty query safely", async () => {
   const result = await grepSearchTool({
     query: "   ",
-    path: "/Users/cpg/local-cursor",
+    path: repoRoot,
     maxResults: 5
   });
 

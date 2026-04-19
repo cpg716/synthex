@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/language-intelligence",
+  "name": "@synthex/language-intelligence",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@local-cursor/shared": "workspace:*",
-    "@local-cursor/repo-index": "workspace:*"
+    "@synthex/shared": "workspace:*",
+    "@synthex/repo-index": "workspace:*"
   }
 }

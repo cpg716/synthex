@@ -1,6 +1,6 @@
-import { cleanLlmJsonResponse, extractFirstJsonObject } from "@local-cursor/shared";
-import type { PatchPreview, TaskPlan } from "@local-cursor/shared";
-import { LMStudioClient } from "@local-cursor/lmstudio";
+import { cleanLlmJsonResponse, extractFirstJsonObject } from "@synthex/shared";
+import type { PatchPreview, TaskPlan } from "@synthex/shared";
+import { LMStudioClient } from "@synthex/lmstudio";
 
 export interface GeneratePatchPreviewInput {
   task: string;

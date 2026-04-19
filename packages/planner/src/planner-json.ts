@@ -1,5 +1,5 @@
-import type { TaskPlan } from "@local-cursor/shared";
-import { cleanLlmJsonResponse, extractFirstJsonObject } from "@local-cursor/shared";
+import type { TaskPlan } from "@synthex/shared";
+import { cleanLlmJsonResponse, extractFirstJsonObject } from "@synthex/shared";
 
 export interface PlannerParseResult {
   cleaned: string;

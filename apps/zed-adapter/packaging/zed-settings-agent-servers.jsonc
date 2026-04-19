@@ -1,11 +1,11 @@
 {
   // Add this to Zed settings.json under "agent_servers" for direct local launch.
   "agent_servers": {
-    "local-cursor": {
+    "synthex": {
       "command": "pnpm",
       "args": [
         "--filter",
-        "@local-cursor/zed-adapter",
+        "@synthex/zed-adapter",
         "start"
       ],
       "env": {

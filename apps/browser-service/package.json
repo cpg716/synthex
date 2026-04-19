@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/browser-service",
+  "name": "@synthex/browser-service",
   "version": "0.0.1",
   "private": true,
   "type": "module",

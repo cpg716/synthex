@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/web-debugger",
+  "name": "@synthex/web-debugger",
   "version": "0.0.1",
   "private": true,
   "type": "module",

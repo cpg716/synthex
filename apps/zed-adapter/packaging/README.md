@@ -30,14 +30,14 @@ This folder contains a practical local packaging descriptor for running the adap
 ## Validation
 
 ```bash
-pnpm --filter @local-cursor/agent-server dev
-pnpm --filter @local-cursor/zed-adapter start
+pnpm --filter @synthex/agent-server dev
+pnpm --filter @synthex/zed-adapter start
 ```
 
 Near-live host-style validation:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter validate:host-flow
+pnpm --filter @synthex/zed-adapter validate:host-flow
 ```
 
 This launches:

@@ -1,6 +1,6 @@
-import type { TaskPlan } from "@local-cursor/shared";
-import { LMStudioClient } from "@local-cursor/lmstudio";
-import { plannerSystemPrompt } from "@local-cursor/prompts";
+import type { TaskPlan } from "@synthex/shared";
+import { LMStudioClient } from "@synthex/lmstudio";
+import { plannerSystemPrompt } from "@synthex/prompts";
 import { parsePlannerResponse } from "./planner-json.js";
 
 export interface CreatePlanInput {

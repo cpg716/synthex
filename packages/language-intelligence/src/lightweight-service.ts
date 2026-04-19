@@ -1,4 +1,4 @@
-import type { RepoFileMetadata, RepoInventory } from "@local-cursor/repo-index";
+import type { RepoFileMetadata, RepoInventory } from "@synthex/repo-index";
 import { DiagnosticsService } from "./diagnostics-service.js";
 
 export interface FileRelevanceHint {

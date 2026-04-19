@@ -80,7 +80,7 @@ export default function App() {
 
   return (
     <div style={{ padding: 24, fontFamily: "sans-serif", maxWidth: 1000 }}>
-      <h1>Local Cursor Debugger</h1>
+      <h1>Synthex Debugger</h1>
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 12, marginBottom: 24 }}>
         <input value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="Session ID (optional)" />
         <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Repo path" />

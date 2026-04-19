@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/diff-engine",
+  "name": "@synthex/diff-engine",
   "version": "0.0.1",
   "private": true,
   "type": "module",

@@ -1,4 +1,4 @@
-import type { ControlModelTaskClassification } from "@local-cursor/shared";
+import type { ControlModelTaskClassification } from "@synthex/shared";
 
 export function classifyTask(task: string): ControlModelTaskClassification {
   const lower = task.toLowerCase();

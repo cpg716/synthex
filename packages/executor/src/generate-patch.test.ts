@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { LMStudioClient } from "@local-cursor/lmstudio";
-import type { TaskPlan } from "@local-cursor/shared";
+import type { LMStudioClient } from "@synthex/lmstudio";
+import type { TaskPlan } from "@synthex/shared";
 import { generatePatchPreview, parsePatchResponse } from "./generate-patch.js";
 
 const taskPlan: TaskPlan = {

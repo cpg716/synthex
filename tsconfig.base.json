@@ -18,46 +18,46 @@
     "noImplicitOverride": true,
     "baseUrl": ".",
     "paths": {
-      "@local-cursor/shared": [
+      "@synthex/shared": [
         "packages/shared/src/index.ts"
       ],
-      "@local-cursor/config": [
+      "@synthex/config": [
         "packages/config/src/index.ts"
       ],
-      "@local-cursor/prompts": [
+      "@synthex/prompts": [
         "packages/prompts/src/index.ts"
       ],
-      "@local-cursor/lmstudio": [
+      "@synthex/lmstudio": [
         "packages/lmstudio/src/index.ts"
       ],
-      "@local-cursor/planner": [
+      "@synthex/planner": [
         "packages/planner/src/index.ts"
       ],
-      "@local-cursor/executor": [
+      "@synthex/executor": [
         "packages/executor/src/index.ts"
       ],
-      "@local-cursor/context": [
+      "@synthex/context": [
         "packages/context/src/index.ts"
       ],
-      "@local-cursor/repo-index": [
+      "@synthex/repo-index": [
         "packages/repo-index/src/index.ts"
       ],
-      "@local-cursor/tools": [
+      "@synthex/tools": [
         "packages/tools/src/index.ts"
       ],
-      "@local-cursor/tool-governor": [
+      "@synthex/tool-governor": [
         "packages/tool-governor/src/index.ts"
       ],
-      "@local-cursor/diff-engine": [
+      "@synthex/diff-engine": [
         "packages/diff-engine/src/index.ts"
       ],
-      "@local-cursor/memory": [
+      "@synthex/memory": [
         "packages/memory/src/index.ts"
       ],
-      "@local-cursor/control-model": [
+      "@synthex/control-model": [
         "packages/control-model/src/index.ts"
       ],
-      "@local-cursor/language-intelligence": [
+      "@synthex/language-intelligence": [
         "packages/language-intelligence/src/index.ts"
       ]
     }

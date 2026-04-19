@@ -1,12 +1,12 @@
 {
-  "name": "local-cursor-zed-adapter",
-  "displayName": "Local Cursor Adapter",
+  "name": "synthex-zed-adapter",
+  "displayName": "Synthex Adapter",
   "version": "0.0.1",
   "transport": "stdio",
   "command": "pnpm",
   "args": [
     "--filter",
-    "@local-cursor/zed-adapter",
+    "@synthex/zed-adapter",
     "start"
   ],
   "env": {
@@ -18,7 +18,7 @@
       "pnpm workspace access"
     ],
     "assumptions": [
-      "adapter launched from local-cursor repo root",
+      "adapter launched from synthex repo root",
       "agent-server reachable at AGENT_SERVER_URL"
     ]
   }

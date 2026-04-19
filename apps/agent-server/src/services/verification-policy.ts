@@ -3,7 +3,7 @@ import type {
   UnifiedVerificationResult,
   VerificationPolicyDecision,
   VerificationResult
-} from "@local-cursor/shared";
+} from "@synthex/shared";
 
 function normalizeStep(input: {
   result: VerificationResult | BrowserVerificationResult | null;

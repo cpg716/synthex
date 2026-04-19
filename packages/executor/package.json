@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/executor",
+  "name": "@synthex/executor",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -13,9 +13,9 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@local-cursor/language-intelligence": "workspace:*",
-    "@local-cursor/repo-index": "workspace:*",
-    "@local-cursor/tool-governor": "workspace:*",
-    "@local-cursor/tools": "workspace:*"
+    "@synthex/language-intelligence": "workspace:*",
+    "@synthex/repo-index": "workspace:*",
+    "@synthex/tool-governor": "workspace:*",
+    "@synthex/tools": "workspace:*"
   }
 }

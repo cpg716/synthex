@@ -112,7 +112,7 @@ export class AcpRuntime {
             type: request.type,
             data: {
               protocol: "acp-stdio-v1",
-              adapter: "local-cursor-zed-adapter",
+              adapter: "synthex-zed-adapter",
               capabilities: [
                 "initialize",
                 "start_task",

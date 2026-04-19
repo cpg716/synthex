@@ -116,13 +116,13 @@ Context is appended to task text in a compact `Editor Context:` block.
 1. Start the agent server:
 
 ```bash
-pnpm --filter @local-cursor/agent-server dev
+pnpm --filter @synthex/agent-server dev
 ```
 
 2. Start the Zed adapter process boundary:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter start
+pnpm --filter @synthex/zed-adapter start
 ```
 
 3. Optional environment override:
@@ -144,10 +144,10 @@ Packaging metadata for near-real external-agent launch is included at:
 This defines:
 
 - stdio transport assumption
-- launch command/args (`pnpm --filter @local-cursor/zed-adapter start`)
+- launch command/args (`pnpm --filter @synthex/zed-adapter start`)
 - expected env (`AGENT_SERVER_URL`)
 - platform/runtime assumptions
-- extension-level agent server registration template (`agent_servers.local-cursor` with target blocks)
+- extension-level agent server registration template (`agent_servers.synthex` with target blocks)
 - direct local settings-based install path for immediate testing
 
 ### Extension Path Notes
@@ -161,26 +161,26 @@ This defines:
 Send a request line to the adapter:
 
 ```bash
-echo '{"requestId":"r1","type":"get_latest_session_result","payload":{"repoPath":"/tmp/repo"}}' | pnpm --filter @local-cursor/zed-adapter start
+echo '{"requestId":"r1","type":"get_latest_session_result","payload":{"repoPath":"/tmp/repo"}}' | pnpm --filter @synthex/zed-adapter start
 ```
 
 Run adapter tests:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter test
-pnpm --filter @local-cursor/zed-adapter typecheck
+pnpm --filter @synthex/zed-adapter test
+pnpm --filter @synthex/zed-adapter typecheck
 ```
 
 Run stdio validation helper:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter validate:stdio
+pnpm --filter @synthex/zed-adapter validate:stdio
 ```
 
 Run near-live host validation flow (real adapter subprocess + stubbed agent-server):
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter validate:host-flow
+pnpm --filter @synthex/zed-adapter validate:host-flow
 ```
 
 This validates:
@@ -195,7 +195,7 @@ This validates:
 Optional near-real task flow (requires agent-server + model config):
 
 ```bash
-VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @local-cursor/zed-adapter validate:stdio
+VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @synthex/zed-adapter validate:stdio
 ```
 
 ## Current Boundaries
@@ -212,7 +212,7 @@ VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @local-cu
 
 Default storage path:
 
-- `~/.local-cursor/agent-server/sessions.v1.json`
+- `~/.synthex/agent-server/sessions.v1.json`
 - override with `AGENT_SESSION_STORE_PATH`
 
 Persisted fields include:
@@ -239,7 +239,7 @@ Recovery behavior:
 Cleanup/reset workflow (local development):
 
 1. Stop `agent-server`.
-2. Remove the state file (`~/.local-cursor/agent-server/sessions.v1.json`) or custom path file.
+2. Remove the state file (`~/.synthex/agent-server/sessions.v1.json`) or custom path file.
 3. Restart `agent-server`.
 
 ## Unified Verification + Workflow Profiles (Current Milestone)

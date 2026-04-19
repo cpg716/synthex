@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { createPlan } from "@local-cursor/planner";
-import { executePlan, generatePatchPreview } from "@local-cursor/executor";
-import { readFileTool } from "@local-cursor/tools";
-import { LMStudioClient } from "@local-cursor/lmstudio";
-import { classifyTask, buildPromptShape } from "@local-cursor/control-model";
-import type { WorkflowKind } from "@local-cursor/shared";
+import { createPlan } from "@synthex/planner";
+import { executePlan, generatePatchPreview } from "@synthex/executor";
+import { readFileTool } from "@synthex/tools";
+import { LMStudioClient } from "@synthex/lmstudio";
+import { classifyTask, buildPromptShape } from "@synthex/control-model";
+import type { WorkflowKind } from "@synthex/shared";
 import {
   createOrContinueSession,
   recordPlanResult

@@ -5,7 +5,7 @@ import type {
   VerificationRequirement,
   WorkflowKind,
   WorkflowProfile
-} from "@local-cursor/shared";
+} from "@synthex/shared";
 
 function isUiTask(task: string): boolean {
   return /\b(ui|ux|frontend|page|screen|layout|component|browser)\b/i.test(task);

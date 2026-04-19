@@ -1,4 +1,4 @@
-import type { ControlModelPromptShape } from "@local-cursor/shared";
+import type { ControlModelPromptShape } from "@synthex/shared";
 
 export function buildPromptShape(task: string): ControlModelPromptShape {
   return {

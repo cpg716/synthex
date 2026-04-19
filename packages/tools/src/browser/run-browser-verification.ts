@@ -220,8 +220,7 @@ export async function runBrowserVerification(
     const inspected = inspectPage({
       finalUrl: opened.finalUrl,
       status: opened.status,
-      html: opened.html,
-      outputTruncated: opened.outputTruncated
+      html: opened.html
     });
 
     const result: BrowserVerificationResult = {

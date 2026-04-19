@@ -3,8 +3,8 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { TaskPlan } from "@local-cursor/shared";
-import { ToolGovernor } from "@local-cursor/tool-governor";
+import type { TaskPlan } from "@synthex/shared";
+import { ToolGovernor } from "@synthex/tool-governor";
 import { executePlan } from "./execute-plan.js";
 
 const basePlan: TaskPlan = {

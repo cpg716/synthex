@@ -3,11 +3,11 @@ import type {
   ExecutionTrace,
   TaskPlan,
   ToolGovernorDecisionTrace
-} from "@local-cursor/shared";
-import { readFileTool, grepSearchTool } from "@local-cursor/tools";
-import { LightweightLanguageIntelligenceService } from "@local-cursor/language-intelligence";
-import { buildRepoInventory, RepoIntelligenceService } from "@local-cursor/repo-index";
-import { ToolGovernor } from "@local-cursor/tool-governor";
+} from "@synthex/shared";
+import { readFileTool, grepSearchTool } from "@synthex/tools";
+import { LightweightLanguageIntelligenceService } from "@synthex/language-intelligence";
+import { buildRepoInventory, RepoIntelligenceService } from "@synthex/repo-index";
+import { ToolGovernor } from "@synthex/tool-governor";
 
 const MAX_STEPS = 2;
 const MAX_GREP_RESULTS = 5;

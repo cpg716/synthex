@@ -35,7 +35,7 @@ Each phase must:
 
 ### Session State Reset
 
-- Agent-server now persists session state at `~/.local-cursor/agent-server/sessions.v1.json` by default.
+- Agent-server now persists session state at `~/.synthex/agent-server/sessions.v1.json` by default.
 - Override with `AGENT_SESSION_STORE_PATH` for isolated local runs/tests.
 - To fully reset recovered session state:
   1. stop `agent-server`

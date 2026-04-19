@@ -1,5 +1,5 @@
 {
-  "name": "@local-cursor/zed-adapter",
+  "name": "@synthex/zed-adapter",
   "version": "0.0.1",
   "private": true,
   "type": "module",

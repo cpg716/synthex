@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LMStudioClient } from "@local-cursor/lmstudio";
+import { LMStudioClient } from "@synthex/lmstudio";
 import { createPlan } from "./create-plan.js";
 
 test("createPlan falls back when response is invalid", async () => {

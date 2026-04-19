@@ -7,8 +7,8 @@ export interface ReferenceInfo {
 export class ReferencesService {
   groupByFile(references: ReferenceInfo[]): Record<string, ReferenceInfo[]> {
     return references.reduce<Record<string, ReferenceInfo[]>>((acc, reference) => {
-      acc[reference.filePath] ??= [];
-      acc[reference.filePath].push(reference);
+      const bucket = (acc[reference.filePath] ??= []);
+      bucket.push(reference);
       return acc;
     }, {});
   }
