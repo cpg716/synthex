@@ -7,6 +7,7 @@ import { ToolGovernor } from "./index.js";
 test("classifyRisk maps actions correctly", () => {
   assert.equal(classifyRisk("read_file"), "safe");
   assert.equal(classifyRisk("repo_intelligence_query"), "moderate");
+  assert.equal(classifyRisk("run_verification_command"), "moderate");
   assert.equal(classifyRisk("write_file"), "risky");
   assert.equal(classifyRisk("apply_patch"), "destructive");
 });
@@ -14,6 +15,8 @@ test("classifyRisk maps actions correctly", () => {
 test("policy evaluator outcomes are stable", () => {
   const auto = evaluatePolicy({ action: "read_file", risk: "safe" });
   assert.equal(auto.result, "auto-approved");
+  const verificationAuto = evaluatePolicy({ action: "run_verification_command", risk: "moderate" });
+  assert.equal(verificationAuto.result, "auto-approved");
 
   const approval = evaluatePolicy({ action: "write_file", risk: "risky" });
   assert.equal(approval.result, "requires-approval");

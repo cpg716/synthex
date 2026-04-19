@@ -6,6 +6,7 @@ const ACTION_RISK_MAP: Record<string, ToolRiskLevel> = {
   repo_intelligence_query: "moderate",
   language_intelligence_query: "moderate",
   patch_preview_generation: "moderate",
+  run_verification_command: "moderate",
   write_file: "risky",
   apply_patch: "destructive"
 };

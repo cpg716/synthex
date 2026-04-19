@@ -5,20 +5,30 @@ import { executePlan, generatePatchPreview } from "@local-cursor/executor";
 import { readFileTool } from "@local-cursor/tools";
 import { LMStudioClient } from "@local-cursor/lmstudio";
 import { classifyTask, buildPromptShape } from "@local-cursor/control-model";
-import { ToolGovernor } from "@local-cursor/tool-governor";
+import {
+  createOrContinueSession,
+  recordPlanResult
+} from "../services/session-service.js";
 
 const requestSchema = z.object({
+  sessionId: z.string().optional(),
   repoPath: z.string().min(1),
   task: z.string().min(1),
-  entryFile: z.string().optional()
+  entryFile: z.string().optional(),
+  verificationCommand: z.string().min(1).max(500).optional()
 });
 
 export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
   app.post("/tasks/plan", async (request, reply) => {
     const parsed = requestSchema.parse(request.body);
     const traceId = `trace-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    const sessionId = `session-${parsed.repoPath}`;
-    const governor = new ToolGovernor();
+    const session = createOrContinueSession({
+      sessionId: parsed.sessionId,
+      repoPath: parsed.repoPath,
+      task: parsed.task,
+      entryFile: parsed.entryFile,
+      verificationCommand: parsed.verificationCommand
+    });
 
     const client = new LMStudioClient({
       baseUrl: process.env.LM_STUDIO_BASE_URL ?? "http://127.0.0.1:1234/v1",
@@ -43,18 +53,17 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       ? await (async () => {
           const execution = await executePlan({
             traceId,
-            sessionId,
+            sessionId: session.id,
             task: promptShape.rewrittenTask,
             repoPath: parsed.repoPath,
             entryFile,
             entryFileContents: fileContents,
             plan,
-            governor
+            governor: session.governor
           });
-
-          const patchDecision = governor.evaluateAction({
+          const patchDecision = session.governor.evaluateAction({
             traceId,
-            sessionId,
+            sessionId: session.id,
             action: "patch_preview_generation"
           });
           execution.executionTrace.toolDecisions.push({
@@ -65,56 +74,62 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             reason: patchDecision.reason
           });
 
-          const patchPreview = patchDecision.result === "auto-approved"
-            ? await generatePatchPreview({
-                task: promptShape.rewrittenTask,
-                entryFile,
-                fileContents,
-                plan,
-                repoIntelligenceContext: execution.repoIntelligenceContext,
-                languageHintContext: execution.languageHintContext,
-                grepContext: execution.grepContext,
-                additionalFileContext: execution.additionalFileContext,
-                contextSources: execution.contextSources,
-                client
-              })
-            : {
-                filePath: entryFile,
-                beforeSnippet: fileContents.slice(0, 320),
-                afterSnippet: fileContents.slice(0, 320),
-                rationale: "Patch preview generation blocked by tool-governor policy.",
-                confidence: 0.1,
-                diffMetadata: {
-                  beforeLength: fileContents.slice(0, 320).length,
-                  afterLength: fileContents.slice(0, 320).length,
-                  beforeLines: fileContents.slice(0, 320).split("\n").length,
-                  afterLines: fileContents.slice(0, 320).split("\n").length,
-                  lineDelta: 0
-                }
-              };
+          const patchPreview = await generatePatchPreview({
+            task: promptShape.rewrittenTask,
+            entryFile,
+            fileContents,
+            plan,
+            repoIntelligenceContext: execution.repoIntelligenceContext,
+            languageHintContext: execution.languageHintContext,
+            grepContext: execution.grepContext,
+            additionalFileContext: execution.additionalFileContext,
+            contextSources: execution.contextSources,
+            client
+          });
+
+          const persisted = recordPlanResult(session.id, {
+            classification,
+            promptShape,
+            plan,
+            patchPreview,
+            verificationResult: null,
+            executionTrace: execution.executionTrace,
+            contextTrace: execution.contextTrace,
+            toolGovernorAudit: session.governor.getAuditRecords()
+          });
 
           return {
             patchPreview,
+            verificationResult: null,
             executionTrace: execution.executionTrace,
             contextTrace: execution.contextTrace,
-            toolGovernorAudit: governor.getAuditRecords()
+            toolGovernorAudit: session.governor.getAuditRecords(),
+            pendingApproval: persisted.createdApproval,
+            sessionStatus: persisted.session.status
           };
         })()
       : {
           patchPreview: null,
+          verificationResult: null,
           executionTrace: null,
           contextTrace: null,
-          toolGovernorAudit: governor.getAuditRecords()
+          toolGovernorAudit: session.governor.getAuditRecords(),
+          pendingApproval: null,
+          sessionStatus: session.status
         };
 
     return reply.send({
+      sessionId: session.id,
+      sessionStatus: patchPreview.sessionStatus,
       classification,
       promptShape,
       plan,
       patchPreview: patchPreview.patchPreview,
+      verificationResult: patchPreview.verificationResult,
       executionTrace: patchPreview.executionTrace,
       contextTrace: patchPreview.contextTrace,
-      toolGovernorAudit: patchPreview.toolGovernorAudit
+      toolGovernorAudit: patchPreview.toolGovernorAudit,
+      pendingApproval: patchPreview.pendingApproval
     });
   });
 }

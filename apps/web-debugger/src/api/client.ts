@@ -1,4 +1,6 @@
 export interface PlanResponse {
+  sessionId?: string;
+  sessionStatus?: string;
   classification?: {
     workflow: string;
     confidence: number;
@@ -30,6 +32,22 @@ export interface PlanResponse {
       beforeLines: number;
       afterLines: number;
       lineDelta: number;
+    };
+  } | null;
+  verificationResult?: {
+    command: string;
+    cwd: string;
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    timedOut: boolean;
+    success: boolean;
+    summary: string;
+    trace: {
+      traceId: string;
+      action: string;
+      outputTruncated: boolean;
+      durationMs: number;
     };
   } | null;
   executionTrace?: {
@@ -64,12 +82,23 @@ export interface PlanResponse {
     reason: string;
     createdAt: string;
   }>;
+  pendingApproval?: {
+    id: string;
+    action: "write_file";
+    status: "pending" | "approved" | "denied" | "cancelled" | "applied";
+    reason: string;
+    traceId: string;
+    targetFilePath: string;
+    createdAt: string;
+  } | null;
 }
 
 export async function requestPlan(input: {
+  sessionId?: string;
   repoPath: string;
   task: string;
   entryFile?: string;
+  verificationCommand?: string;
 }): Promise<PlanResponse> {
   const response = await fetch("http://localhost:8787/tasks/plan", {
     method: "POST",
@@ -84,4 +113,79 @@ export async function requestPlan(input: {
   }
 
   return response.json() as Promise<PlanResponse>;
+}
+
+export interface SessionApprovalsResponse {
+  sessionId: string;
+  status: string;
+  pendingApprovals: Array<{
+    id: string;
+    action: "write_file";
+    status: "pending" | "approved" | "denied" | "cancelled" | "applied";
+    reason: string;
+    traceId: string;
+    targetFilePath: string;
+    createdAt: string;
+  }>;
+}
+
+export async function listPendingApprovals(sessionId: string): Promise<SessionApprovalsResponse> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/approvals`);
+  if (!response.ok) {
+    throw new Error("Failed to list pending approvals");
+  }
+  return response.json() as Promise<SessionApprovalsResponse>;
+}
+
+export async function decideApproval(
+  sessionId: string,
+  approvalId: string,
+  decision: "approve" | "deny" | "cancel"
+): Promise<{ status: string }> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/approvals/${approvalId}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ decision })
+  });
+  if (!response.ok) {
+    throw new Error("Failed to decide approval");
+  }
+  return response.json() as Promise<{ status: string }>;
+}
+
+export async function resumeSession(
+  sessionId: string,
+  input?: {
+    verificationCommand?: string;
+  }
+): Promise<{
+  sessionId: string;
+  status: string;
+  applied: boolean;
+  message: string;
+  verificationResult: PlanResponse["verificationResult"];
+  pendingApprovals: Array<{ id: string }>;
+  latestResult: PlanResponse | null;
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/resume`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(input ?? {})
+  });
+  if (!response.ok) {
+    throw new Error("Failed to resume session");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    applied: boolean;
+    message: string;
+    verificationResult: PlanResponse["verificationResult"];
+    pendingApprovals: Array<{ id: string }>;
+    latestResult: PlanResponse | null;
+  }>;
 }

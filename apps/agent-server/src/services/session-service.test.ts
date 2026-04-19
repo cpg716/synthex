@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { PatchPreview, TaskPlan } from "@local-cursor/shared";
+import {
+  createOrContinueSession,
+  decideApproval,
+  listPendingApprovals,
+  recordPlanResult,
+  resumeSession
+} from "./session-service.js";
+
+const plan: TaskPlan = {
+  summary: "summary",
+  assumptions: ["a"],
+  candidateFiles: [],
+  steps: ["step"],
+  risks: ["risk"],
+  confidence: 0.7
+};
+
+function patch(filePath: string, beforeSnippet: string, afterSnippet: string): PatchPreview {
+  return {
+    filePath,
+    beforeSnippet,
+    afterSnippet,
+    rationale: "rationale",
+    confidence: 0.8,
+    diffMetadata: {
+      beforeLength: beforeSnippet.length,
+      afterLength: afterSnippet.length,
+      beforeLines: beforeSnippet.split("\n").length,
+      afterLines: afterSnippet.split("\n").length,
+      lineDelta: afterSnippet.split("\n").length - beforeSnippet.split("\n").length
+    }
+  };
+}
+
+test("session transitions: pending -> approved -> applied", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-apply-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  const recorded = recordPlanResult(session.id, {
+    classification: {},
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const x = 1;\n", "const x = 2;\n"),
+    executionTrace: {
+      traceId: "trace-a",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  assert.ok(recorded.createdApproval);
+  const pending = listPendingApprovals(session.id);
+  assert.equal(pending.length, 1);
+
+  decideApproval(session.id, pending[0]!.id, "approve");
+  const resumed = await resumeSession(session.id, {
+    verificationCommand: `${process.execPath} -e "console.log('session-verify-ok')"`
+  });
+  assert.equal(resumed.applied, true);
+  assert.equal(resumed.verificationResult?.success, true);
+  assert.equal(resumed.verificationResult?.stdout.includes("session-verify-ok"), true);
+
+  const updated = await fs.readFile(entryFile, "utf8");
+  assert.equal(updated.includes("const x = 2;"), true);
+});
+
+test("denied approval blocks resume apply", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-deny-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const y = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification: {},
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const y = 1;\n", "const y = 2;\n"),
+    executionTrace: {
+      traceId: "trace-b",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  const pending = listPendingApprovals(session.id);
+  decideApproval(session.id, pending[0]!.id, "deny");
+  const resumed = await resumeSession(session.id);
+  assert.equal(resumed.applied, false);
+});

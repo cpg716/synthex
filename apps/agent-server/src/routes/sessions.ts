@@ -1,0 +1,95 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import {
+  createOrContinueSession,
+  decideApproval,
+  getSession,
+  listPendingApprovals,
+  resumeSession
+} from "../services/session-service.js";
+
+const createSessionSchema = z.object({
+  sessionId: z.string().optional(),
+  repoPath: z.string().min(1),
+  task: z.string().min(1),
+  entryFile: z.string().optional(),
+  verificationCommand: z.string().min(1).max(500).optional()
+});
+
+const decisionSchema = z.object({
+  decision: z.enum(["approve", "deny", "cancel"])
+});
+
+const resumeSchema = z.object({
+  verificationCommand: z.string().min(1).max(500).optional()
+});
+
+export async function registerSessionRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/sessions", async (request, reply) => {
+    const parsed = createSessionSchema.parse(request.body);
+    const session = createOrContinueSession(parsed);
+    return reply.send({
+      sessionId: session.id,
+      status: session.status,
+      pendingApprovals: listPendingApprovals(session.id)
+    });
+  });
+
+  app.get("/sessions/:sessionId/approvals", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const session = getSession(params.sessionId);
+    if (!session) {
+      return reply.status(404).send({ error: "Session not found" });
+    }
+    return reply.send({
+      sessionId: session.id,
+      status: session.status,
+      pendingApprovals: listPendingApprovals(session.id)
+    });
+  });
+
+  app.post("/sessions/:sessionId/approvals/:approvalId", async (request, reply) => {
+    const params = z.object({
+      sessionId: z.string().min(1),
+      approvalId: z.string().min(1)
+    }).parse(request.params);
+    const body = decisionSchema.parse(request.body);
+
+    try {
+      const approval = decideApproval(params.sessionId, params.approvalId, body.decision);
+      const session = getSession(params.sessionId);
+      return reply.send({
+        sessionId: params.sessionId,
+        status: session?.status ?? "unknown",
+        approval
+      });
+    } catch (error) {
+      return reply.status(404).send({
+        error: error instanceof Error ? error.message : "Approval not found"
+      });
+    }
+  });
+
+  app.post("/sessions/:sessionId/resume", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const body = resumeSchema.parse(request.body ?? {});
+    try {
+      const resumed = await resumeSession(params.sessionId, {
+        verificationCommand: body.verificationCommand
+      });
+      return reply.send({
+        sessionId: resumed.session.id,
+        status: resumed.session.status,
+        applied: resumed.applied,
+        message: resumed.message,
+        verificationResult: resumed.verificationResult,
+        pendingApprovals: listPendingApprovals(resumed.session.id),
+        latestResult: resumed.session.latestResult
+      });
+    } catch (error) {
+      return reply.status(404).send({
+        error: error instanceof Error ? error.message : "Session not found"
+      });
+    }
+  });
+}
