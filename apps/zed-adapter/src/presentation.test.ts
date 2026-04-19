@@ -188,4 +188,5 @@ test("buildZedResultPresentation creates compact, stable summaries", () => {
   assert.equal(presentation.history.remediationEventCount, 1);
   assert.equal(presentation.history.drilldown.categories.some((item) => item.key === "approval"), true);
   assert.equal(presentation.history.drilldown.attemptNumbers[0], 1);
+  assert.equal(presentation.history.drilldown.jumpTargets.some((item) => item.key === "verification"), true);
 });

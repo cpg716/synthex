@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { PlanResponse, SessionAttempt, SessionTimelineEvent } from "./api/client";
 import {
   applyRemediationPreview,
@@ -25,6 +25,7 @@ import {
   filterHistory,
   historyFilterHasValue,
   toneForStatus,
+  type EventJumpTarget,
   type HistoryFilterCategory,
   type HistoryFilterState,
   type DebuggerTone
@@ -105,14 +106,28 @@ function StatusPill({ label, tone }: { label: string; tone: DebuggerTone }) {
 function Section({
   title,
   subtitle,
-  children
+  children,
+  sectionId,
+  sectionRef,
+  highlighted = false
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
+  sectionId?: string;
+  sectionRef?: RefObject<HTMLElement | null>;
+  highlighted?: boolean;
 }) {
   return (
-    <section style={cardStyle}>
+    <section
+      id={sectionId}
+      ref={sectionRef}
+      style={{
+        ...cardStyle,
+        borderColor: highlighted ? "#1d4ed8" : "#dbe5f0",
+        boxShadow: highlighted ? "0 0 0 3px rgba(29, 78, 216, 0.16), 0 10px 30px rgba(15, 23, 42, 0.06)" : cardStyle.boxShadow
+      }}
+    >
       <div style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0, fontSize: 20 }}>{title}</h2>
         {subtitle && <p style={{ ...mutedTextStyle, marginTop: 6 }}>{subtitle}</p>}
@@ -176,12 +191,38 @@ function ActionChip({
   );
 }
 
-function RawDetails({ label, data, defaultOpen = false }: { label: string; data: unknown; defaultOpen?: boolean }) {
+function RawDetails({
+  label,
+  data,
+  defaultOpen = false,
+  open,
+  sectionId,
+  sectionRef,
+  highlighted = false
+}: {
+  label: string;
+  data: unknown;
+  defaultOpen?: boolean;
+  open?: boolean;
+  sectionId?: string;
+  sectionRef?: RefObject<HTMLDivElement | null>;
+  highlighted?: boolean;
+}) {
   return (
-    <details open={defaultOpen} style={{ marginTop: 10 }}>
-      <summary style={{ cursor: "pointer", fontWeight: 700, color: "#1e293b" }}>{label}</summary>
-      <pre style={{ ...rawPreStyle, marginTop: 10 }}>{JSON.stringify(data, null, 2)}</pre>
-    </details>
+    <div
+      id={sectionId}
+      ref={sectionRef}
+      style={{
+        marginTop: 10,
+        borderRadius: 12,
+        boxShadow: highlighted ? "0 0 0 3px rgba(29, 78, 216, 0.12)" : "none"
+      }}
+    >
+      <details open={open ?? defaultOpen}>
+        <summary style={{ cursor: "pointer", fontWeight: 700, color: "#1e293b" }}>{label}</summary>
+        <pre style={{ ...rawPreStyle, marginTop: 10 }}>{JSON.stringify(data, null, 2)}</pre>
+      </details>
+    </div>
   );
 }
 
@@ -219,6 +260,13 @@ export default function App() {
   const [resumeMessage, setResumeMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilterState>(createDefaultHistoryFilter);
+  const [highlightedSection, setHighlightedSection] = useState<EventJumpTarget["sectionId"] | null>(null);
+  const verificationSectionRef = useRef<HTMLElement | null>(null);
+  const focusedVerificationSectionRef = useRef<HTMLDivElement | null>(null);
+  const applyRemediationSectionRef = useRef<HTMLElement | null>(null);
+  const executionTraceRef = useRef<HTMLDivElement | null>(null);
+  const contextTraceRef = useRef<HTMLDivElement | null>(null);
+  const toolGovernorAuditRef = useRef<HTMLDivElement | null>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -354,7 +402,7 @@ export default function App() {
   const verificationSummary = buildVerificationSummary(result);
   const applySummary = buildApplySummary(result, pendingApprovals);
   const historySummary = buildHistorySummary(attempts, timeline);
-  const timelineStory = buildTimelineStory(timeline);
+  const timelineStory = buildTimelineStory(timeline, attempts);
   const historyOptions = buildHistoryFilterOptions(timelineStory, attempts);
   const filteredHistory = filterHistory(timelineStory, attempts, historyFilter);
   const historyHighlights = countHistoryHighlights(timelineStory);
@@ -385,6 +433,22 @@ export default function App() {
       ...current,
       status
     }));
+  }
+
+  function jumpToTarget(target: EventJumpTarget) {
+    setHighlightedSection(target.sectionId);
+    const refMap: Record<EventJumpTarget["sectionId"], HTMLElement | null> = {
+      "verification-summary": verificationSectionRef.current,
+      "focused-remediation-verification": focusedVerificationSectionRef.current,
+      "apply-remediation": applyRemediationSectionRef.current,
+      "raw-execution-trace": executionTraceRef.current,
+      "raw-context-trace": contextTraceRef.current,
+      "raw-tool-governor-audit": toolGovernorAuditRef.current
+    };
+    const node = refMap[target.sectionId];
+    if (node) {
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   return (
@@ -566,9 +630,23 @@ export default function App() {
               }} />
             </Section>
 
-            <Section title="Verification Summary" subtitle="What verification mode ran, why that mode was chosen, what evidence mattered, and whether more action is blocked.">
+            <Section
+              title="Verification Summary"
+              subtitle="What verification mode ran, why that mode was chosen, what evidence mattered, and whether more action is blocked."
+              sectionId="verification-summary"
+              sectionRef={verificationSectionRef}
+              highlighted={highlightedSection === "verification-summary"}
+            >
               <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
-                <div style={cardStyle}>
+                <div
+                  id="focused-remediation-verification"
+                  ref={focusedVerificationSectionRef}
+                  style={{
+                    ...cardStyle,
+                    borderColor: highlightedSection === "focused-remediation-verification" ? "#1d4ed8" : "#dbe5f0",
+                    boxShadow: highlightedSection === "focused-remediation-verification" ? "0 0 0 3px rgba(29, 78, 216, 0.12)" : cardStyle.boxShadow
+                  }}
+                >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
                     <h3 style={{ margin: 0, fontSize: 16 }}>Unified Verification</h3>
                     <StatusPill label={verificationSummary.status} tone={verificationSummary.tone} />
@@ -652,7 +730,13 @@ export default function App() {
               }} />
             </Section>
 
-            <Section title="Apply and Remediation" subtitle="Make it obvious what succeeded, what failed, what still needs attention, and whether the issue is resolved now.">
+            <Section
+              title="Apply and Remediation"
+              subtitle="Make it obvious what succeeded, what failed, what still needs attention, and whether the issue is resolved now."
+              sectionId="apply-remediation"
+              sectionRef={applyRemediationSectionRef}
+              highlighted={highlightedSection === "apply-remediation"}
+            >
               <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
                 <div style={cardStyle}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
@@ -875,7 +959,20 @@ export default function App() {
                           {event.files.map((file) => (
                             <ActionChip key={`${event.id}-${file}`} label={file} tone="info" onClick={() => setFileFilter(file)} active={historyFilter.file === file} />
                           ))}
+                          {event.jumpTarget && (
+                            <ActionChip
+                              label={`Jump: ${event.jumpTarget.label}`}
+                              tone={event.jumpTarget.kind === "remediation" ? "warning" : event.jumpTarget.kind === "audit" ? "neutral" : "info"}
+                              onClick={() => jumpToTarget(event.jumpTarget!)}
+                              active={highlightedSection === event.jumpTarget.sectionId}
+                            />
+                          )}
                         </div>
+                        {event.jumpTarget && (
+                          <p style={mutedTextStyle}>
+                            <strong>Jump target:</strong> {event.jumpTarget.summary}
+                          </p>
+                        )}
                         <details>
                           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Event detail</summary>
                           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
@@ -894,9 +991,30 @@ export default function App() {
               <RawDetails label="Prompt Shape" data={result.promptShape} />
               <RawDetails label="Plan" data={result.plan} />
               <RawDetails label="Patch Preview" data={result.patchPreview} />
-              <RawDetails label="Execution Trace" data={result.executionTrace} />
-              <RawDetails label="Context Trace" data={result.contextTrace} />
-              <RawDetails label="Tool Governor Audit" data={result.toolGovernorAudit} />
+              <RawDetails
+                label="Execution Trace"
+                data={result.executionTrace}
+                sectionId="raw-execution-trace"
+                sectionRef={executionTraceRef}
+                open={highlightedSection === "raw-execution-trace"}
+                highlighted={highlightedSection === "raw-execution-trace"}
+              />
+              <RawDetails
+                label="Context Trace"
+                data={result.contextTrace}
+                sectionId="raw-context-trace"
+                sectionRef={contextTraceRef}
+                open={highlightedSection === "raw-context-trace"}
+                highlighted={highlightedSection === "raw-context-trace"}
+              />
+              <RawDetails
+                label="Tool Governor Audit"
+                data={result.toolGovernorAudit}
+                sectionId="raw-tool-governor-audit"
+                sectionRef={toolGovernorAuditRef}
+                open={highlightedSection === "raw-tool-governor-audit"}
+                highlighted={highlightedSection === "raw-tool-governor-audit"}
+              />
             </Section>
           </>
         )}

@@ -811,6 +811,10 @@ export interface ZedResultPresentationShape {
       attemptNumbers: number[];
       notableFiles: string[];
       recommendedCategory: "approval" | "verification" | "apply" | "remediation" | "refinement" | "session" | "all";
+      jumpTargets: Array<{
+        key: "verification" | "remediation" | "execution_trace" | "context_trace" | "audit";
+        label: string;
+      }>;
     };
   };
 }

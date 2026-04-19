@@ -51,6 +51,20 @@ export interface TimelineStoryItem {
   files: string[];
   traceIds: string[];
   payload: Record<string, string | number | boolean | null>;
+  jumpTarget: EventJumpTarget | null;
+}
+
+export interface EventJumpTarget {
+  kind: "verification" | "remediation" | "execution_trace" | "context_trace" | "audit";
+  sectionId:
+    | "verification-summary"
+    | "focused-remediation-verification"
+    | "apply-remediation"
+    | "raw-execution-trace"
+    | "raw-context-trace"
+    | "raw-tool-governor-audit";
+  label: string;
+  summary: string;
 }
 
 export type HistoryFilterCategory = "all" | TimelineStoryItem["category"];
@@ -203,7 +217,110 @@ function eventStatus(event: SessionTimelineEvent): string {
   }
 }
 
-export function buildTimelineStory(timeline: SessionTimelineEvent[]): TimelineStoryItem[] {
+function eventJumpTarget(event: SessionTimelineEvent): EventJumpTarget | null {
+  switch (event.type) {
+    case "terminal_verification_run":
+    case "browser_verification_run":
+    case "verification_result_aggregated":
+      return {
+        kind: "verification",
+        sectionId: "verification-summary",
+        label: "Verification",
+        summary: "Jump to the verification summary and evidence."
+      };
+    case "remediation_verification_hint_selected":
+      return {
+        kind: "verification",
+        sectionId: "focused-remediation-verification",
+        label: "Focused verification",
+        summary: "Jump to the file-scoped remediation verification block."
+      };
+    case "remediation_suggested":
+    case "repreview_generated":
+    case "remediation_apply_started":
+      return {
+        kind: "remediation",
+        sectionId: "apply-remediation",
+        label: "Remediation",
+        summary: "Jump to the remediation summary and follow-up state."
+      };
+    case "approval_requested":
+    case "approval_decided":
+      return {
+        kind: "audit",
+        sectionId: "raw-tool-governor-audit",
+        label: "Approval audit",
+        summary: "Jump to the recorded approval and governor audit detail."
+      };
+    case "patch_applied":
+    case "session_resumed":
+    case "task_planned":
+    case "session_created":
+      return {
+        kind: "execution_trace",
+        sectionId: "raw-execution-trace",
+        label: "Execution trace",
+        summary: "Jump to the execution trace for the related run."
+      };
+    case "refinement_input_selected":
+    case "refinement_attempted":
+    case "patch_escalation_decided":
+      return {
+        kind: "context_trace",
+        sectionId: "raw-context-trace",
+        label: "Context trace",
+        summary: "Jump to the context and refinement trace detail."
+      };
+    case "runtime_error":
+      return {
+        kind: "execution_trace",
+        sectionId: "raw-execution-trace",
+        label: "Runtime detail",
+        summary: "Jump to the execution trace for the related error path."
+      };
+    default:
+      return null;
+  }
+}
+
+function inferAttemptNumber(event: SessionTimelineEvent, attempts: SessionAttempt[]): number | null {
+  if (typeof event.attemptNumber === "number") {
+    return event.attemptNumber;
+  }
+
+  const payloadAttempt = event.payload?.attemptNumber;
+  if (typeof payloadAttempt === "number") {
+    return payloadAttempt;
+  }
+
+  const summaryMatch = event.summary.match(/\battempt\s+(\d+)\b/i);
+  if (summaryMatch) {
+    return Number(summaryMatch[1]);
+  }
+
+  const eventTime = Date.parse(event.timestamp);
+  if (Number.isNaN(eventTime) || attempts.length === 0) {
+    return null;
+  }
+
+  const sortedAttempts = attempts
+    .slice()
+    .sort((left, right) => Date.parse(left.startedAt) - Date.parse(right.startedAt));
+
+  for (let index = 0; index < sortedAttempts.length; index += 1) {
+    const attempt = sortedAttempts[index]!;
+    const nextAttempt = sortedAttempts[index + 1] ?? null;
+    const startTime = Date.parse(attempt.startedAt);
+    const nextStartTime = nextAttempt ? Date.parse(nextAttempt.startedAt) : Number.POSITIVE_INFINITY;
+    if (!Number.isNaN(startTime) && eventTime >= startTime && eventTime < nextStartTime) {
+      return attempt.attemptNumber;
+    }
+  }
+
+  return null;
+}
+
+export function buildTimelineStory(timeline: SessionTimelineEvent[], attempts: SessionAttempt[] = []): TimelineStoryItem[] {
   return timeline.map((event) => {
     const payload = event.payload ?? {};
     const files = uniqueStrings([
@@ -213,6 +330,7 @@ export function buildTimelineStory(timeline: SessionTimelineEvent[]): TimelineSt
         : "",
       typeof payload.targetFile === "string" ? compactPath(payload.targetFile) : ""
     ].flatMap((value) => value.split(", ").filter(Boolean)));
+    const attemptNumber = inferAttemptNumber(event, attempts);
 
     return {
       id: event.id,
@@ -222,11 +340,12 @@ export function buildTimelineStory(timeline: SessionTimelineEvent[]): TimelineSt
       category: eventCategory(event.type),
       timestamp: event.timestamp,
       status: eventStatus(event),
-      attemptLabel: event.attemptNumber ? `Attempt ${event.attemptNumber}` : "Session",
-      attemptNumber: event.attemptNumber ?? null,
+      attemptLabel: attemptNumber ? `Attempt ${attemptNumber}` : "Session",
+      attemptNumber,
       files,
       traceIds: event.traceIds,
-      payload
+      payload,
+      jumpTarget: eventJumpTarget(event)
     };
   });
 }

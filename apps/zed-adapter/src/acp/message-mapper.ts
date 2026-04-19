@@ -15,7 +15,10 @@ export function mapPlanResponseToZed(response: AgentPlanResponse): ZedSessionSta
       patchApplyResult: response.patchApplyResult ?? null,
       remediation: response.remediation ?? null,
       pendingApprovalCount: response.pendingApproval ? 1 : 0,
-      recentHistory: response.recentHistory
+      recentHistory: response.recentHistory,
+      hasExecutionTrace: Boolean(response.executionTrace),
+      hasContextTrace: Boolean(response.contextTrace),
+      hasAudit: response.toolGovernorAudit.length > 0
     }),
     targetedRefinement: response.targetedRefinement,
     controlModel: response.controlModel,
@@ -67,7 +70,10 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
       pendingApprovalCount: response.pendingApprovals.length,
       recentHistory: response.recentHistory,
       message: response.message,
-      blocked: response.moreActionBlocked ?? false
+      blocked: response.moreActionBlocked ?? false,
+      hasExecutionTrace: Boolean(response.latestResult?.executionTrace),
+      hasContextTrace: Boolean(response.latestResult?.contextTrace),
+      hasAudit: Boolean(response.latestResult?.toolGovernorAudit?.length)
     }),
     targetedRefinement: response.targetedRefinement,
     controlModel: response.controlModel,
@@ -114,7 +120,10 @@ export function mapLatestResultSnapshot(latestResult: AgentResumeResponse["lates
           remediation: latestResult.remediation ?? null,
           pendingApprovalCount: 0,
           recentHistory: latestResult.recentHistory,
-          blocked: latestResult.moreActionBlocked ?? false
+          blocked: latestResult.moreActionBlocked ?? false,
+          hasExecutionTrace: Boolean(latestResult.executionTrace),
+          hasContextTrace: Boolean(latestResult.contextTrace),
+          hasAudit: latestResult.toolGovernorAudit.length > 0
         }),
         targetedRefinement: latestResult.targetedRefinement,
         controlModel: latestResult.controlModel,

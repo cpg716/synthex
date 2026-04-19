@@ -262,7 +262,7 @@ test("presentation helpers build compact debugger summaries", () => {
   const verification = buildVerificationSummary(result);
   const apply = buildApplySummary(result, []);
   const cards = buildSummaryCards(result, [], attempts, timeline);
-  const story = buildTimelineStory(timeline);
+  const story = buildTimelineStory(timeline, attempts);
 
   assert.equal(verification.selectedMode, "terminal");
   assert.equal(apply.status, "partial");
@@ -270,12 +270,15 @@ test("presentation helpers build compact debugger summaries", () => {
   assert.equal(cards[1]?.value, "pass · terminal");
   assert.equal(cards[3]?.value, "1 open / 1 resolved");
   assert.equal(story[0]?.category, "approval");
+  assert.equal(story[0]?.attemptNumber, 1);
+  assert.equal(story[0]?.jumpTarget?.sectionId, "raw-tool-governor-audit");
   assert.deepEqual(story[1]?.files, ["repo/src/helper.ts"]);
+  assert.equal(story[1]?.jumpTarget?.sectionId, "focused-remediation-verification");
   assert.equal(compactPath("/repo/apps/worker/src/helper.ts"), "worker/src/helper.ts");
 });
 
 test("history helpers build filters and narrow timeline slices", () => {
-  const story = buildTimelineStory(timeline);
+  const story = buildTimelineStory(timeline, attempts);
   const options = buildHistoryFilterOptions(story, attempts);
   const filter = createDefaultHistoryFilter();
 
@@ -289,6 +292,7 @@ test("history helpers build filters and narrow timeline slices", () => {
   });
   assert.equal(filteredByCategory.timeline.length, 1);
   assert.equal(filteredByCategory.timeline[0]?.type, "remediation_verification_hint_selected");
+  assert.equal(filteredByCategory.timeline[0]?.jumpTarget?.sectionId, "focused-remediation-verification");
 
   const filteredByFile = filterHistory(story, attempts, {
     ...filter,

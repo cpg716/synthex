@@ -134,7 +134,8 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
           categories: [],
           attemptNumbers: [],
           notableFiles: [],
-          recommendedCategory: "all"
+          recommendedCategory: "all",
+          jumpTargets: []
         }
       }
     },

@@ -141,7 +141,35 @@ function extractNotableFiles(history: SessionRecentHistoryShape): string[] {
   return Array.from(new Set(values)).slice(0, 5);
 }
 
-function buildHistoryDrilldown(history: SessionRecentHistoryShape): ZedResultPresentationShape["history"]["drilldown"] {
+function buildJumpTargets(input: {
+  hasRemediation: boolean;
+  hasExecutionTrace: boolean;
+  hasContextTrace: boolean;
+  hasAudit: boolean;
+  verificationMode: ZedResultPresentationShape["verification"]["selectedMode"];
+}): ZedResultPresentationShape["history"]["drilldown"]["jumpTargets"] {
+  const targets: ZedResultPresentationShape["history"]["drilldown"]["jumpTargets"] = [];
+  if (input.verificationMode !== "unknown") {
+    targets.push({ key: "verification", label: "Verification detail" });
+  }
+  if (input.hasRemediation) {
+    targets.push({ key: "remediation", label: "Remediation detail" });
+  }
+  if (input.hasExecutionTrace) {
+    targets.push({ key: "execution_trace", label: "Execution trace" });
+  }
+  if (input.hasContextTrace) {
+    targets.push({ key: "context_trace", label: "Context trace" });
+  }
+  if (input.hasAudit) {
+    targets.push({ key: "audit", label: "Governor audit" });
+  }
+  return targets;
+}
+
+function buildHistoryDrilldown(
+  history: SessionRecentHistoryShape
+): Omit<ZedResultPresentationShape["history"]["drilldown"], "jumpTargets"> {
   const categories: Array<"approval" | "verification" | "apply" | "remediation" | "refinement" | "session"> = ["approval", "verification", "apply", "remediation", "refinement", "session"];
   const categoryCounts = categories
     .map((key) => ({
@@ -173,6 +201,9 @@ export function buildZedResultPresentation(input: {
   recentHistory: SessionRecentHistoryShape;
   message?: string | null;
   blocked?: boolean;
+  hasExecutionTrace?: boolean;
+  hasContextTrace?: boolean;
+  hasAudit?: boolean;
 }): ZedResultPresentationShape {
   const appliedCount = input.patchApplyResult?.filesApplied.length ?? 0;
   const skippedCount = input.patchApplyResult?.filesSkipped.length ?? 0;
@@ -249,7 +280,16 @@ export function buildZedResultPresentation(input: {
       verificationEventCount: countHistory(history, (type) => type.includes("verification")),
       latestEventSummary: history.timeline.at(-1)?.summary ?? null,
       latestAttemptOutcome: history.attempts.at(-1)?.outcome ?? null,
-      drilldown: buildHistoryDrilldown(history)
+      drilldown: {
+        ...buildHistoryDrilldown(history),
+        jumpTargets: buildJumpTargets({
+          hasRemediation: Boolean(input.remediation),
+          hasExecutionTrace: input.hasExecutionTrace ?? false,
+          hasContextTrace: input.hasContextTrace ?? false,
+          hasAudit: input.hasAudit ?? false,
+          verificationMode
+        })
+      }
     }
   };
 }
