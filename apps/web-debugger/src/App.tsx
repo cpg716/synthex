@@ -7,6 +7,7 @@ export default function App() {
   const [entryFile, setEntryFile] = useState("");
   const [task, setTask] = useState("");
   const [verificationCommand, setVerificationCommand] = useState("");
+  const [browserVerificationUrl, setBrowserVerificationUrl] = useState("");
   const [result, setResult] = useState<any>(null);
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
   const [resumeMessage, setResumeMessage] = useState("");
@@ -21,7 +22,12 @@ export default function App() {
         repoPath,
         task,
         entryFile: entryFile || undefined,
-        verificationCommand: verificationCommand || undefined
+        verificationCommand: verificationCommand || undefined,
+        browserVerification: browserVerificationUrl
+          ? {
+              url: browserVerificationUrl
+            }
+          : undefined
       });
       setResult(res);
       if (res.sessionId) {
@@ -56,7 +62,12 @@ export default function App() {
       return;
     }
     const resumed = await resumeSession(sessionId, {
-      verificationCommand: verificationCommand || undefined
+      verificationCommand: verificationCommand || undefined,
+      browserVerification: browserVerificationUrl
+        ? {
+            url: browserVerificationUrl
+          }
+        : undefined
     });
     setResumeMessage(resumed.message);
     if (resumed.latestResult) {
@@ -77,6 +88,11 @@ export default function App() {
           value={verificationCommand}
           onChange={(e) => setVerificationCommand(e.target.value)}
           placeholder="Verification command (optional, e.g. pnpm -w typecheck)"
+        />
+        <input
+          value={browserVerificationUrl}
+          onChange={(e) => setBrowserVerificationUrl(e.target.value)}
+          placeholder="Browser verification URL (optional, localhost only)"
         />
         <button type="submit" disabled={loading}>{loading ? "Running..." : "Run"}</button>
       </form>
@@ -132,6 +148,11 @@ export default function App() {
           <section>
             <h2>Verification Result</h2>
             <pre>{JSON.stringify(result.verificationResult, null, 2)}</pre>
+          </section>
+
+          <section>
+            <h2>Browser Verification Result</h2>
+            <pre>{JSON.stringify(result.browserVerificationResult, null, 2)}</pre>
           </section>
 
           <section>

@@ -7,6 +7,9 @@ const ACTION_RISK_MAP: Record<string, ToolRiskLevel> = {
   language_intelligence_query: "moderate",
   patch_preview_generation: "moderate",
   run_verification_command: "moderate",
+  open_page: "moderate",
+  inspect_page: "moderate",
+  run_browser_verification: "moderate",
   write_file: "risky",
   apply_patch: "destructive"
 };

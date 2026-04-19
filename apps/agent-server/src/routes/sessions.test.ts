@@ -159,3 +159,93 @@ test("session denial prevents apply on resume", async () => {
     await app.close();
   }
 });
+
+test("session resume response includes browser verification result", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-browser-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const br = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let llmCallCount = 0;
+  globalThis.fetch = (async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : String(input);
+
+    if (url.includes("/v1/chat/completions")) {
+      llmCallCount += 1;
+      if (llmCallCount === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: JSON.stringify({
+              summary: "s",
+              assumptions: ["a"],
+              candidateFiles: [entryFile],
+              steps: ["step"],
+              risks: ["r"],
+              confidence: 0.5
+            }) } }]
+          })
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            filePath: entryFile,
+            beforeSnippet: "const br = 1;\n",
+            afterSnippet: "const br = 2;\n",
+            rationale: "r",
+            confidence: 0.8
+          }) } }]
+        })
+      } as Response;
+    }
+
+    if (url.startsWith("http://localhost:3000")) {
+      return {
+        ok: true,
+        status: 200,
+        url: "http://localhost:3000/",
+        text: async () => "<html><head><title>Local App</title></head><body><h1>Ready</h1></body></html>"
+      } as Response;
+    }
+
+    throw new Error(`Unexpected fetch URL in test: ${url}`);
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", entryFile }
+    });
+    const body = planned.json() as any;
+    const sessionId = body.sessionId as string;
+    const approvalId = body.pendingApproval?.id as string;
+
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${approvalId}`,
+      payload: { decision: "approve" }
+    });
+
+    const resumed = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {
+        browserVerification: {
+          url: "http://localhost:3000"
+        }
+      }
+    });
+    assert.equal(resumed.statusCode, 200);
+    const resumeBody = resumed.json() as any;
+    assert.equal(resumeBody.applied, true);
+    assert.equal(resumeBody.browserVerificationResult?.success, true);
+    assert.equal(resumeBody.browserVerificationResult?.title, "Local App");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});

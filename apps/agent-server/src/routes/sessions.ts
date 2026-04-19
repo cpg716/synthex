@@ -13,7 +13,12 @@ const createSessionSchema = z.object({
   repoPath: z.string().min(1),
   task: z.string().min(1),
   entryFile: z.string().optional(),
-  verificationCommand: z.string().min(1).max(500).optional()
+  verificationCommand: z.string().min(1).max(500).optional(),
+  browserVerification: z.object({
+    url: z.string().min(1).max(2048),
+    timeoutMs: z.number().int().positive().max(60_000).optional(),
+    maxContentChars: z.number().int().positive().max(100_000).optional()
+  }).optional()
 });
 
 const decisionSchema = z.object({
@@ -21,7 +26,12 @@ const decisionSchema = z.object({
 });
 
 const resumeSchema = z.object({
-  verificationCommand: z.string().min(1).max(500).optional()
+  verificationCommand: z.string().min(1).max(500).optional(),
+  browserVerification: z.object({
+    url: z.string().min(1).max(2048),
+    timeoutMs: z.number().int().positive().max(60_000).optional(),
+    maxContentChars: z.number().int().positive().max(100_000).optional()
+  }).optional()
 });
 
 export async function registerSessionRoutes(app: FastifyInstance): Promise<void> {
@@ -75,7 +85,8 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     const body = resumeSchema.parse(request.body ?? {});
     try {
       const resumed = await resumeSession(params.sessionId, {
-        verificationCommand: body.verificationCommand
+        verificationCommand: body.verificationCommand,
+        browserVerification: body.browserVerification
       });
       return reply.send({
         sessionId: resumed.session.id,
@@ -83,6 +94,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         applied: resumed.applied,
         message: resumed.message,
         verificationResult: resumed.verificationResult,
+        browserVerificationResult: resumed.browserVerificationResult,
         pendingApprovals: listPendingApprovals(resumed.session.id),
         latestResult: resumed.session.latestResult
       });

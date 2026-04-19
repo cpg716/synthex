@@ -50,6 +50,26 @@ export interface PlanResponse {
       durationMs: number;
     };
   } | null;
+  browserVerificationResult?: {
+    url: string;
+    finalUrl: string;
+    status: number | null;
+    success: boolean;
+    title: string | null;
+    pageStateSummary: string;
+    pageState: {
+      headings: string[];
+      links: string[];
+      textSnippet: string;
+    };
+    error: string | null;
+    trace: {
+      traceId: string;
+      action: string;
+      outputTruncated: boolean;
+      durationMs: number;
+    };
+  } | null;
   executionTrace?: {
     traceId: string;
     stepsAttempted: string[];
@@ -99,6 +119,11 @@ export async function requestPlan(input: {
   task: string;
   entryFile?: string;
   verificationCommand?: string;
+  browserVerification?: {
+    url: string;
+    timeoutMs?: number;
+    maxContentChars?: number;
+  };
 }): Promise<PlanResponse> {
   const response = await fetch("http://localhost:8787/tasks/plan", {
     method: "POST",
@@ -159,6 +184,11 @@ export async function resumeSession(
   sessionId: string,
   input?: {
     verificationCommand?: string;
+    browserVerification?: {
+      url: string;
+      timeoutMs?: number;
+      maxContentChars?: number;
+    };
   }
 ): Promise<{
   sessionId: string;
@@ -166,6 +196,7 @@ export async function resumeSession(
   applied: boolean;
   message: string;
   verificationResult: PlanResponse["verificationResult"];
+  browserVerificationResult: PlanResponse["browserVerificationResult"];
   pendingApprovals: Array<{ id: string }>;
   latestResult: PlanResponse | null;
 }> {
@@ -185,6 +216,7 @@ export async function resumeSession(
     applied: boolean;
     message: string;
     verificationResult: PlanResponse["verificationResult"];
+    browserVerificationResult: PlanResponse["browserVerificationResult"];
     pendingApprovals: Array<{ id: string }>;
     latestResult: PlanResponse | null;
   }>;

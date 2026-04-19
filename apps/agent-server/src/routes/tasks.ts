@@ -15,7 +15,12 @@ const requestSchema = z.object({
   repoPath: z.string().min(1),
   task: z.string().min(1),
   entryFile: z.string().optional(),
-  verificationCommand: z.string().min(1).max(500).optional()
+  verificationCommand: z.string().min(1).max(500).optional(),
+  browserVerification: z.object({
+    url: z.string().min(1).max(2048),
+    timeoutMs: z.number().int().positive().max(60_000).optional(),
+    maxContentChars: z.number().int().positive().max(100_000).optional()
+  }).optional()
 });
 
 export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
@@ -27,7 +32,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       repoPath: parsed.repoPath,
       task: parsed.task,
       entryFile: parsed.entryFile,
-      verificationCommand: parsed.verificationCommand
+      verificationCommand: parsed.verificationCommand,
+      browserVerification: parsed.browserVerification
     });
 
     const client = new LMStudioClient({
@@ -93,6 +99,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             plan,
             patchPreview,
             verificationResult: null,
+            browserVerificationResult: null,
             executionTrace: execution.executionTrace,
             contextTrace: execution.contextTrace,
             toolGovernorAudit: session.governor.getAuditRecords()
@@ -101,6 +108,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
           return {
             patchPreview,
             verificationResult: null,
+            browserVerificationResult: null,
             executionTrace: execution.executionTrace,
             contextTrace: execution.contextTrace,
             toolGovernorAudit: session.governor.getAuditRecords(),
@@ -111,6 +119,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       : {
           patchPreview: null,
           verificationResult: null,
+          browserVerificationResult: null,
           executionTrace: null,
           contextTrace: null,
           toolGovernorAudit: session.governor.getAuditRecords(),
@@ -126,6 +135,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       plan,
       patchPreview: patchPreview.patchPreview,
       verificationResult: patchPreview.verificationResult,
+      browserVerificationResult: patchPreview.browserVerificationResult,
       executionTrace: patchPreview.executionTrace,
       contextTrace: patchPreview.contextTrace,
       toolGovernorAudit: patchPreview.toolGovernorAudit,

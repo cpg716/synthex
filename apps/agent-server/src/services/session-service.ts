@@ -1,6 +1,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type {
+  BrowserVerificationInput,
+  BrowserVerificationResult,
   ContextTrace,
   ExecutionTrace,
   PatchPreview,
@@ -9,7 +11,7 @@ import type {
   VerificationResult
 } from "@local-cursor/shared";
 import { ToolGovernor } from "@local-cursor/tool-governor";
-import { runVerificationCommand } from "@local-cursor/tools";
+import { runBrowserVerification, runVerificationCommand } from "@local-cursor/tools";
 
 export type SessionStatus = "active" | "awaiting_approval" | "ready_to_resume" | "applied" | "denied" | "failed";
 export type ApprovalDecision = "approve" | "deny" | "cancel";
@@ -33,6 +35,7 @@ export interface SessionResultSnapshot {
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
   verificationResult: VerificationResult | null;
+  browserVerificationResult: BrowserVerificationResult | null;
   executionTrace: ExecutionTrace | null;
   contextTrace: ContextTrace | null;
   toolGovernorAudit: unknown[];
@@ -44,6 +47,7 @@ export interface TaskSessionRecord {
   task: string;
   entryFile?: string;
   defaultVerificationCommand?: string;
+  defaultBrowserVerification?: BrowserVerificationInput;
   status: SessionStatus;
   createdAt: string;
   updatedAt: string;
@@ -58,6 +62,7 @@ export interface PlanSessionInput {
   task: string;
   entryFile?: string;
   verificationCommand?: string;
+  browserVerification?: BrowserVerificationInput;
 }
 
 export interface PlanResultInput {
@@ -66,6 +71,7 @@ export interface PlanResultInput {
   plan: TaskPlan;
   patchPreview: PatchPreview | null;
   verificationResult?: VerificationResult | null;
+  browserVerificationResult?: BrowserVerificationResult | null;
   executionTrace: ExecutionTrace | null;
   contextTrace: ContextTrace | null;
   toolGovernorAudit: unknown[];
@@ -93,6 +99,7 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
       existing.repoPath = input.repoPath;
       existing.entryFile = input.entryFile;
       existing.defaultVerificationCommand = input.verificationCommand;
+      existing.defaultBrowserVerification = input.browserVerification;
       existing.updatedAt = nowIso();
       return existing;
     }
@@ -105,6 +112,7 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
     task: input.task,
     entryFile: input.entryFile,
     defaultVerificationCommand: input.verificationCommand,
+    defaultBrowserVerification: input.browserVerification,
     status: "active",
     createdAt: nowIso(),
     updatedAt: nowIso(),
@@ -144,6 +152,7 @@ export function recordPlanResult(
     plan: input.plan,
     patchPreview: input.patchPreview,
     verificationResult: input.verificationResult ?? null,
+    browserVerificationResult: input.browserVerificationResult ?? null,
     executionTrace: input.executionTrace,
     contextTrace: input.contextTrace,
     toolGovernorAudit: input.toolGovernorAudit
@@ -256,6 +265,7 @@ function countOccurrences(source: string, token: string): number {
 
 export interface ResumeSessionInput {
   verificationCommand?: string;
+  browserVerification?: BrowserVerificationInput;
 }
 
 export async function resumeSession(
@@ -266,6 +276,7 @@ export async function resumeSession(
   applied: boolean;
   message: string;
   verificationResult: VerificationResult | null;
+  browserVerificationResult: BrowserVerificationResult | null;
 }> {
   const session = sessions.get(sessionId);
   if (!session) {
@@ -274,7 +285,13 @@ export async function resumeSession(
 
   const approval = session.pendingApprovals.find((item) => item.status === "approved");
   if (!approval) {
-    return { session, applied: false, message: "No approved pending action to resume.", verificationResult: null };
+    return {
+      session,
+      applied: false,
+      message: "No approved pending action to resume.",
+      verificationResult: null,
+      browserVerificationResult: null
+    };
   }
 
   const decision = session.governor.evaluateAction({
@@ -299,7 +316,13 @@ export async function resumeSession(
     : null;
 
   if (decision.result !== "auto-approved") {
-    return { session, applied: false, message: "Action is not approved by policy.", verificationResult: null };
+    return {
+      session,
+      applied: false,
+      message: "Action is not approved by policy.",
+      verificationResult: null,
+      browserVerificationResult: null
+    };
   }
 
   if (!isPathInsideRepo(session.repoPath, approval.targetFilePath)) {
@@ -310,7 +333,8 @@ export async function resumeSession(
       session,
       applied: false,
       message: "Target file path is outside repo boundary.",
-      verificationResult: null
+      verificationResult: null,
+      browserVerificationResult: null
     };
   }
 
@@ -323,7 +347,8 @@ export async function resumeSession(
       session,
       applied: false,
       message: "Patch preview beforeSnippet is invalid for apply.",
-      verificationResult: null
+      verificationResult: null,
+      browserVerificationResult: null
     };
   }
 
@@ -337,7 +362,8 @@ export async function resumeSession(
       session,
       applied: false,
       message: "Safe apply failed: beforeSnippet must match exactly once.",
-      verificationResult: null
+      verificationResult: null,
+      browserVerificationResult: null
     };
   }
 
@@ -364,100 +390,158 @@ export async function resumeSession(
     session.defaultVerificationCommand?.trim() ||
     process.env.DEFAULT_VERIFICATION_COMMAND?.trim() ||
     "";
+  const browserVerification = input.browserVerification ?? session.defaultBrowserVerification;
+
+  let verificationResult: VerificationResult | null = null;
+  let browserVerificationResult: BrowserVerificationResult | null = null;
 
   if (!verificationCommand) {
-    session.latestResult = session.latestResult
-      ? {
-          ...session.latestResult,
-          verificationResult: null,
-          toolGovernorAudit: session.governor.getAuditRecords()
-        }
-      : null;
-    return { session, applied: true, message: "Patch preview applied to disk.", verificationResult: null };
-  }
-
-  const verificationTraceId = `${approval.traceId}-verify`;
-  const verificationDecision = session.governor.evaluateAction({
-    traceId: verificationTraceId,
-    sessionId: session.id,
-    action: "run_verification_command"
-  });
-
-  session.latestResult?.executionTrace?.toolDecisions.push({
-    traceId: verificationDecision.traceId,
-    action: verificationDecision.action,
-    risk: verificationDecision.risk,
-    result: verificationDecision.result,
-    reason: verificationDecision.reason
-  });
-
-  if (verificationDecision.result !== "auto-approved") {
-    session.latestResult = session.latestResult
-      ? {
-          ...session.latestResult,
-          verificationResult: null,
-          toolGovernorAudit: session.governor.getAuditRecords()
-        }
-      : null;
-    return {
-      session,
-      applied: true,
-      message: "Patch preview applied, but verification command was not approved by policy.",
-      verificationResult: null
-    };
-  }
-
-  console.info("[session] verification command run", {
-    sessionId: session.id,
-    command: verificationCommand,
-    traceId: verificationTraceId
-  });
-  let verificationResult: VerificationResult;
-  try {
-    verificationResult = await runVerificationCommand({
+    verificationResult = null;
+  } else {
+    const verificationTraceId = `${approval.traceId}-verify`;
+    const verificationDecision = session.governor.evaluateAction({
       traceId: verificationTraceId,
-      cwd: session.repoPath,
-      command: verificationCommand
+      sessionId: session.id,
+      action: "run_verification_command"
     });
-  } catch (error) {
-    verificationResult = {
-      command: verificationCommand,
-      cwd: session.repoPath,
-      stdout: "",
-      stderr: error instanceof Error ? error.message : "Unknown verification error.",
-      exitCode: null,
-      timedOut: false,
-      success: false,
-      summary: "Verification command could not be executed safely.",
-      trace: {
-        traceId: verificationTraceId,
-        action: "run_verification_command",
-        outputTruncated: false,
-        durationMs: 0
+
+    session.latestResult?.executionTrace?.toolDecisions.push({
+      traceId: verificationDecision.traceId,
+      action: verificationDecision.action,
+      risk: verificationDecision.risk,
+      result: verificationDecision.result,
+      reason: verificationDecision.reason
+    });
+
+    if (verificationDecision.result !== "auto-approved") {
+      verificationResult = null;
+    } else {
+      console.info("[session] verification command run", {
+        sessionId: session.id,
+        command: verificationCommand,
+        traceId: verificationTraceId
+      });
+      try {
+        verificationResult = await runVerificationCommand({
+          traceId: verificationTraceId,
+          cwd: session.repoPath,
+          command: verificationCommand
+        });
+      } catch (error) {
+        verificationResult = {
+          command: verificationCommand,
+          cwd: session.repoPath,
+          stdout: "",
+          stderr: error instanceof Error ? error.message : "Unknown verification error.",
+          exitCode: null,
+          timedOut: false,
+          success: false,
+          summary: "Verification command could not be executed safely.",
+          trace: {
+            traceId: verificationTraceId,
+            action: "run_verification_command",
+            outputTruncated: false,
+            durationMs: 0
+          }
+        };
       }
-    };
+      console.info("[session] verification command outcome", {
+        sessionId: session.id,
+        success: verificationResult.success,
+        exitCode: verificationResult.exitCode,
+        timedOut: verificationResult.timedOut
+      });
+    }
   }
-  console.info("[session] verification command outcome", {
-    sessionId: session.id,
-    success: verificationResult.success,
-    exitCode: verificationResult.exitCode,
-    timedOut: verificationResult.timedOut
-  });
+
+  if (browserVerification?.url) {
+    const browserTraceBase = `${approval.traceId}-browser`;
+    const openDecision = session.governor.evaluateAction({
+      traceId: `${browserTraceBase}-open`,
+      sessionId: session.id,
+      action: "open_page"
+    });
+    session.latestResult?.executionTrace?.toolDecisions.push({
+      traceId: openDecision.traceId,
+      action: openDecision.action,
+      risk: openDecision.risk,
+      result: openDecision.result,
+      reason: openDecision.reason
+    });
+
+    if (openDecision.result === "auto-approved") {
+      const inspectDecision = session.governor.evaluateAction({
+        traceId: `${browserTraceBase}-inspect`,
+        sessionId: session.id,
+        action: "inspect_page"
+      });
+      session.latestResult?.executionTrace?.toolDecisions.push({
+        traceId: inspectDecision.traceId,
+        action: inspectDecision.action,
+        risk: inspectDecision.risk,
+        result: inspectDecision.result,
+        reason: inspectDecision.reason
+      });
+
+      const runDecision = session.governor.evaluateAction({
+        traceId: `${browserTraceBase}-run`,
+        sessionId: session.id,
+        action: "run_browser_verification"
+      });
+      session.latestResult?.executionTrace?.toolDecisions.push({
+        traceId: runDecision.traceId,
+        action: runDecision.action,
+        risk: runDecision.risk,
+        result: runDecision.result,
+        reason: runDecision.reason
+      });
+
+      if (inspectDecision.result === "auto-approved" && runDecision.result === "auto-approved") {
+        console.info("[session] browser verification run", {
+          sessionId: session.id,
+          url: browserVerification.url,
+          traceId: runDecision.traceId
+        });
+        browserVerificationResult = await runBrowserVerification(runDecision.traceId, browserVerification);
+        console.info("[session] browser verification outcome", {
+          sessionId: session.id,
+          url: browserVerification.url,
+          success: browserVerificationResult.success,
+          status: browserVerificationResult.status
+        });
+      }
+    }
+  }
 
   session.latestResult = session.latestResult
     ? {
         ...session.latestResult,
         verificationResult,
+        browserVerificationResult,
         toolGovernorAudit: session.governor.getAuditRecords()
       }
     : null;
 
+  const commandMessage = !verificationCommand
+    ? "no terminal verification command"
+    : verificationResult
+      ? verificationResult.success
+        ? "terminal verification succeeded"
+        : "terminal verification failed"
+      : "terminal verification skipped by policy";
+  const browserMessage = browserVerification?.url
+    ? browserVerificationResult
+      ? browserVerificationResult.success
+        ? "browser verification succeeded"
+        : "browser verification failed"
+      : "browser verification skipped by policy"
+    : "no browser verification requested";
+
   return {
     session,
     applied: true,
-    message: verificationResult.success
-      ? "Patch preview applied and verification command succeeded."
-      : "Patch preview applied and verification command failed.",
-    verificationResult
+    message: `Patch preview applied; ${commandMessage}; ${browserMessage}.`,
+    verificationResult,
+    browserVerificationResult
   };
 }

@@ -131,3 +131,65 @@ test("denied approval blocks resume apply", async () => {
   const resumed = await resumeSession(session.id);
   assert.equal(resumed.applied, false);
 });
+
+test("approved apply can run bounded browser verification", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-browser-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const b = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification: {},
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const b = 1;\n", "const b = 2;\n"),
+    executionTrace: {
+      traceId: "trace-browser",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    return {
+      ok: true,
+      status: 200,
+      url: "http://localhost:3000/",
+      text: async () => "<html><head><title>Dev</title></head><body><h1>Home</h1></body></html>"
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const pending = listPendingApprovals(session.id);
+    decideApproval(session.id, pending[0]!.id, "approve");
+    const resumed = await resumeSession(session.id, {
+      browserVerification: {
+        url: "http://localhost:3000"
+      }
+    });
+    assert.equal(resumed.applied, true);
+    assert.equal(resumed.browserVerificationResult?.success, true);
+    assert.equal(resumed.browserVerificationResult?.title, "Dev");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
