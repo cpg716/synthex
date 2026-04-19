@@ -162,3 +162,98 @@ test("tasks plan respects workflow profile override and preview-first investigat
     await app.close();
   }
 });
+
+test("tasks plan performs one bounded refinement pass for weak previews", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-route-refine-"));
+  const entryFile = path.join(tempDir, "entry.ts");
+  await fs.writeFile(entryFile, "export const value = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Plan summary",
+                  assumptions: ["a"],
+                  candidateFiles: [entryFile],
+                  steps: ["step"],
+                  risks: ["risk"],
+                  confidence: 0.7
+                })
+              }
+            }
+          ]
+        })
+      } as Response;
+    }
+
+    if (callCount === 2) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: "not valid json"
+              }
+            }
+          ]
+        })
+      } as Response;
+    }
+
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                filePath: entryFile,
+                beforeSnippet: "export const value = 1;\n",
+                afterSnippet: "export const value = 1;\n",
+                rationale: "still weak",
+                confidence: 0.4
+              })
+            }
+          }
+        ]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: {
+        repoPath: tempDir,
+        task: "Fix this weak patch path",
+        workflowProfile: "bugfix",
+        entryFile
+      }
+    });
+
+    assert.equal(response.statusCode, 200);
+    const body = response.json() as Record<string, any>;
+    assert.equal(body.refinementAttempted, true);
+    assert.equal(body.controlModel?.refinementDecision?.attempted, true);
+    assert.equal(body.controlModel?.escalationDecision?.decision, "require_stronger_evidence");
+    assert.equal(body.pendingApproval, null);
+    assert.equal(body.moreActionBlocked, false);
+    assert.equal(Array.isArray(body.executionTrace?.controlModelDecisions), true);
+    assert.equal(body.executionTrace?.controlModelDecisions?.some((decision: any) => decision.stage === "refinement_decision"), true);
+    assert.equal(callCount, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});

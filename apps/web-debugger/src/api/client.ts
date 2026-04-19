@@ -93,14 +93,42 @@ export interface PlanResponse {
       summary: string;
     };
     retryStrategy: {
-      reasonKind: "parsing_issue" | "insufficient_context" | "weak_patch_proposal" | "failed_verification" | "approval_denial" | "preview_only_stop" | "verification_not_configured" | "completed";
+      reasonKind: "parsing_issue" | "insufficient_context" | "weak_patch_proposal" | "failed_verification" | "partial_verification" | "approval_denial" | "preview_only_stop" | "verification_not_configured" | "completed";
       strategy: "tighten_context" | "refine_patch" | "rerun_verification" | "stop";
       shouldRetry: boolean;
       nextStep: string;
       rationale: string;
       summary: string;
     } | null;
+    refinementDecision: {
+      reasonKind: "weak_patch_preview" | "parsing_instability" | "terminal_verification_failed" | "browser_verification_failed" | "approval_denial" | "preview_only_stop" | "partial_verification" | "none";
+      strategy: "retry_with_tighter_context" | "retry_with_reduced_context" | "prefer_repo_intel" | "prefer_grep" | "remain_preview_only" | "require_stronger_verification" | "stop";
+      shouldRetry: boolean;
+      shouldAttemptRefinement: boolean;
+      attempted: boolean;
+      maxRefinementPasses: 1;
+      contextMode: "preserve" | "tighter" | "reduced";
+      toolPreference: "preserve" | "prefer_repo_intel" | "prefer_grep";
+      autonomyChange: "preserve" | "deescalate" | "verification_escalation";
+      moreActionRecommended: boolean;
+      blocked: boolean;
+      rationale: string;
+      nextStep: string;
+      summary: string;
+    } | null;
+    escalationDecision: {
+      decision: "keep_preview_only" | "allow_apply_after_approval" | "require_stronger_evidence" | "stop";
+      reason: string;
+      summary: string;
+      requiresStrongerVerification: boolean;
+      allowsApplyAfterApproval: boolean;
+      blocked: boolean;
+    } | null;
   };
+  refinementDecision?: NonNullable<PlanResponse["controlModel"]>["refinementDecision"];
+  escalationDecision?: NonNullable<PlanResponse["controlModel"]>["escalationDecision"];
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   plan: {
     summary: string;
     assumptions: string[];
@@ -175,7 +203,7 @@ export interface PlanResponse {
       reason: string;
     }>;
     controlModelDecisions: Array<{
-      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "patch_escalation";
       summary: string;
       rationale: string[];
       selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
@@ -189,6 +217,8 @@ export interface PlanResponse {
     grepContext: string;
     additionalFileContext: string;
     contextPruning: NonNullable<PlanResponse["controlModel"]>["contextPruning"];
+    refinementDecision: NonNullable<PlanResponse["controlModel"]>["refinementDecision"];
+    escalationDecision: NonNullable<PlanResponse["controlModel"]>["escalationDecision"];
   } | null;
   toolGovernorAudit?: Array<{
     traceId: string;
@@ -222,6 +252,9 @@ export interface SessionTimelineEvent {
     | "session_created"
     | "task_planned"
     | "patch_preview_generated"
+    | "refinement_decided"
+    | "refinement_attempted"
+    | "patch_escalation_decided"
     | "approval_requested"
     | "approval_decided"
     | "session_resumed"
@@ -251,6 +284,10 @@ export interface SessionAttempt {
   completedAt?: string;
   eventIds: string[];
   traceIds: string[];
+  refinementAttempted?: boolean;
+  refinementSummary?: string;
+  escalationSummary?: string;
+  blockedReason?: string;
 }
 
 export async function requestPlan(input: {

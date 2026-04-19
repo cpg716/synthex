@@ -46,6 +46,7 @@ export type RetryReasonKind =
   | "insufficient_context"
   | "weak_patch_proposal"
   | "failed_verification"
+  | "partial_verification"
   | "approval_denial"
   | "preview_only_stop"
   | "verification_not_configured"
@@ -60,6 +61,53 @@ export interface ControlModelRetryStrategy {
   summary: string;
 }
 
+export type RefinementReasonKind =
+  | "weak_patch_preview"
+  | "parsing_instability"
+  | "terminal_verification_failed"
+  | "browser_verification_failed"
+  | "approval_denial"
+  | "preview_only_stop"
+  | "partial_verification"
+  | "none";
+
+export interface ControlModelRefinementDecision {
+  reasonKind: RefinementReasonKind;
+  strategy:
+    | "retry_with_tighter_context"
+    | "retry_with_reduced_context"
+    | "prefer_repo_intel"
+    | "prefer_grep"
+    | "remain_preview_only"
+    | "require_stronger_verification"
+    | "stop";
+  shouldRetry: boolean;
+  shouldAttemptRefinement: boolean;
+  attempted: boolean;
+  maxRefinementPasses: 1;
+  contextMode: "preserve" | "tighter" | "reduced";
+  toolPreference: "preserve" | "prefer_repo_intel" | "prefer_grep";
+  autonomyChange: "preserve" | "deescalate" | "verification_escalation";
+  moreActionRecommended: boolean;
+  blocked: boolean;
+  rationale: string;
+  nextStep: string;
+  summary: string;
+}
+
+export interface ControlModelPatchEscalationDecision {
+  decision:
+    | "keep_preview_only"
+    | "allow_apply_after_approval"
+    | "require_stronger_evidence"
+    | "stop";
+  reason: string;
+  summary: string;
+  requiresStrongerVerification: boolean;
+  allowsApplyAfterApproval: boolean;
+  blocked: boolean;
+}
+
 export interface ControlModelDecisionSummary {
   selectedWorkflow: WorkflowKind;
   classification: ControlModelTaskClassification;
@@ -67,4 +115,6 @@ export interface ControlModelDecisionSummary {
   contextPruning: ContextPruneResult | null;
   autonomyHints: ControlModelAutonomyHints;
   retryStrategy: ControlModelRetryStrategy | null;
+  refinementDecision: ControlModelRefinementDecision | null;
+  escalationDecision: ControlModelPatchEscalationDecision | null;
 }

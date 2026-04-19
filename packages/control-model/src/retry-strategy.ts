@@ -53,6 +53,15 @@ export function chooseRetryStrategy(input: RetryStrategyInput): ControlModelRetr
           ? "Stop after failed verification in preview-oriented workflow."
           : "Retry once with tighter verification-focused context."
       };
+    case "partial_verification":
+      return {
+        reasonKind: input.reasonKind,
+        strategy: "rerun_verification",
+        shouldRetry: false,
+        nextStep: "Strengthen verification inputs or policy before another patch attempt.",
+        rationale: "Partial verification should escalate evidence requirements rather than trigger another patch loop.",
+        summary: "Require stronger verification before retrying."
+      };
     case "approval_denial":
       return {
         reasonKind: input.reasonKind,

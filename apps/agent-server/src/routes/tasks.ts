@@ -8,9 +8,18 @@ import {
   buildAutonomyHints,
   buildPromptShape,
   chooseRetryStrategy,
+  decidePatchEscalation,
   classifyTask
+  ,
+  recommendRefinement
 } from "@synthex/control-model";
-import type { ControlModelDecisionSummary, WorkflowKind } from "@synthex/shared";
+import type {
+  ControlModelAutonomyHints,
+  ControlModelDecisionSummary,
+  ControlModelRefinementDecision,
+  PatchPreview,
+  WorkflowKind
+} from "@synthex/shared";
 import {
   createOrContinueSession,
   recordPlanResult
@@ -31,6 +40,90 @@ const requestSchema = z.object({
     maxContentChars: z.number().int().positive().max(100_000).optional()
   }).optional()
 });
+
+const MAX_REFINEMENT_PASSES = 1;
+
+function isPatchPreviewWeak(patchPreview: PatchPreview | null): boolean {
+  if (!patchPreview) {
+    return true;
+  }
+
+  if (patchPreview.confidence < 0.72) {
+    return true;
+  }
+
+  if (patchPreview.beforeSnippet === patchPreview.afterSnippet) {
+    return true;
+  }
+
+  return /failed|fallback|unchanged/i.test(patchPreview.rationale);
+}
+
+function deriveRefinementReason(patchPreview: PatchPreview | null): ControlModelRefinementDecision["reasonKind"] {
+  if (!patchPreview) {
+    return "parsing_instability";
+  }
+
+  if (patchPreview.beforeSnippet === patchPreview.afterSnippet || /failed|fallback/i.test(patchPreview.rationale)) {
+    return "parsing_instability";
+  }
+
+  return "weak_patch_preview";
+}
+
+function applyRefinementToAutonomyHints(
+  autonomyHints: ControlModelAutonomyHints,
+  refinementDecision: ControlModelRefinementDecision | null
+): ControlModelAutonomyHints {
+  if (!refinementDecision) {
+    return autonomyHints;
+  }
+
+  const preferRepoIntelligence = refinementDecision.toolPreference === "prefer_repo_intel"
+    ? true
+    : refinementDecision.toolPreference === "prefer_grep"
+      ? false
+      : autonomyHints.preferRepoIntelligence;
+  const preferGrep = refinementDecision.toolPreference === "prefer_grep"
+    ? true
+    : refinementDecision.toolPreference === "prefer_repo_intel"
+      ? false
+      : autonomyHints.preferGrep;
+  const previewPreference = refinementDecision.strategy === "remain_preview_only"
+    ? "preview_first"
+    : autonomyHints.previewPreference;
+
+  return {
+    ...autonomyHints,
+    previewPreference,
+    preferRepoIntelligence,
+    preferGrep,
+    stopAfterPreview: previewPreference === "preview_first",
+    summary: refinementDecision.attempted
+      ? `${autonomyHints.summary} Refinement pass used ${refinementDecision.contextMode} context.`
+      : autonomyHints.summary
+  };
+}
+
+function buildRefinementTask(task: string, refinementDecision: ControlModelRefinementDecision | null): string {
+  if (!refinementDecision?.shouldAttemptRefinement) {
+    return task;
+  }
+
+  return [
+    task,
+    "",
+    "Refinement guidance:",
+    `- Strategy: ${refinementDecision.strategy}`,
+    `- Context mode: ${refinementDecision.contextMode}`,
+    refinementDecision.toolPreference === "prefer_repo_intel"
+      ? "- Prefer repo intelligence over grep when context conflicts."
+      : refinementDecision.toolPreference === "prefer_grep"
+        ? "- Prefer grep evidence over repo-intelligence summaries when context conflicts."
+        : "- Keep the existing tool preference balance.",
+    `- Next step: ${refinementDecision.nextStep}`
+  ].join("\n");
+}
 
 export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
   app.post("/tasks/plan", async (request, reply) => {
@@ -101,81 +194,146 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
     const entryFile = parsed.entryFile;
     const patchPreview = entryFile && fileContents
       ? await (async () => {
-          const execution = await executePlan({
-            traceId,
-            sessionId: session.id,
-            task: promptShape.rewrittenTask,
-            repoPath: parsed.repoPath,
-            entryFile,
-            entryFileContents: fileContents,
-            plan,
-            governor: session.governor,
-            limits: workflowProfile.executionBudget,
-            controlModel: {
-              workflow: workflowProfile.name,
-              autonomyHints,
-              initialDecisions: [
-                {
-                  stage: "task_classification",
-                  selectedWorkflow: effectiveClassification.workflow,
-                  summary: effectiveClassification.rationale,
-                  rationale: [effectiveClassification.rationale]
-                },
-                {
-                  stage: "prompt_shape",
-                  selectedWorkflow: workflowProfile.name,
-                  summary: `Prompt shaped with ${promptShape.suggestedTools.join(", ")}.`,
-                  rationale: promptShape.constraints
-                },
-                {
-                  stage: "workflow_autonomy",
-                  selectedWorkflow: workflowProfile.name,
-                  summary: autonomyHints.summary,
-                  rationale: autonomyHints.rationale
-                }
-              ]
+          const initialDecisions = [
+            {
+              stage: "task_classification" as const,
+              selectedWorkflow: effectiveClassification.workflow,
+              summary: effectiveClassification.rationale,
+              rationale: [effectiveClassification.rationale]
+            },
+            {
+              stage: "prompt_shape" as const,
+              selectedWorkflow: workflowProfile.name,
+              summary: `Prompt shaped with ${promptShape.suggestedTools.join(", ")}.`,
+              rationale: promptShape.constraints
+            },
+            {
+              stage: "workflow_autonomy" as const,
+              selectedWorkflow: workflowProfile.name,
+              summary: autonomyHints.summary,
+              rationale: autonomyHints.rationale
             }
-          });
-          const patchDecision = session.governor.evaluateAction({
-            traceId,
-            sessionId: session.id,
-            action: "patch_preview_generation"
-          });
-          execution.executionTrace.toolDecisions.push({
-            traceId: patchDecision.traceId,
-            action: patchDecision.action,
-            risk: patchDecision.risk,
-            result: patchDecision.result,
-            reason: patchDecision.reason
+          ];
+
+          const runExecutionPass = async (input: {
+            passIndex: number;
+            refinedTask: string;
+            autonomy: ControlModelAutonomyHints;
+            refinementDecision: ControlModelRefinementDecision | null;
+          }) => {
+            const execution = await executePlan({
+              traceId: input.passIndex === 0 ? traceId : `${traceId}-refine-${input.passIndex}`,
+              sessionId: session.id,
+              task: input.refinedTask,
+              repoPath: parsed.repoPath,
+              entryFile,
+              entryFileContents: fileContents,
+              plan,
+              governor: session.governor,
+              limits: workflowProfile.executionBudget,
+              controlModel: {
+                workflow: workflowProfile.name,
+                autonomyHints: input.autonomy,
+                refinementDecision: input.refinementDecision,
+                initialDecisions
+              }
+            });
+            const patchDecision = session.governor.evaluateAction({
+              traceId: execution.executionTrace.traceId,
+              sessionId: session.id,
+              action: "patch_preview_generation"
+            });
+            execution.executionTrace.toolDecisions.push({
+              traceId: patchDecision.traceId,
+              action: patchDecision.action,
+              risk: patchDecision.risk,
+              result: patchDecision.result,
+              reason: patchDecision.reason
+            });
+
+            const patchPreview = await generatePatchPreview({
+              task: input.refinedTask,
+              entryFile,
+              fileContents,
+              plan,
+              repoIntelligenceContext: execution.repoIntelligenceContext,
+              languageHintContext: execution.languageHintContext,
+              grepContext: execution.grepContext,
+              additionalFileContext: execution.additionalFileContext,
+              contextSources: execution.contextSources,
+              client
+            });
+
+            return { execution, patchPreview };
+          };
+
+          let refinedAutonomyHints = autonomyHints;
+          let refinementDecision: ControlModelRefinementDecision | null = null;
+          let refinementAttempted = false;
+          let executionResult = await runExecutionPass({
+            passIndex: 0,
+            refinedTask: promptShape.rewrittenTask,
+            autonomy: refinedAutonomyHints,
+            refinementDecision: null
           });
 
-          const patchPreview = await generatePatchPreview({
-            task: promptShape.rewrittenTask,
-            entryFile,
-            fileContents,
-            plan,
-            repoIntelligenceContext: execution.repoIntelligenceContext,
-            languageHintContext: execution.languageHintContext,
-            grepContext: execution.grepContext,
-            additionalFileContext: execution.additionalFileContext,
-            contextSources: execution.contextSources,
-            client
+          let escalationDecision = decidePatchEscalation({
+            workflow: workflowProfile.name,
+            applyMode: workflowProfile.applyMode,
+            patchConfidence: executionResult.patchPreview.confidence,
+            refinementDecision: null
+          });
+
+          if (isPatchPreviewWeak(executionResult.patchPreview) && MAX_REFINEMENT_PASSES > 0) {
+            refinementDecision = recommendRefinement({
+              workflow: workflowProfile.name,
+              reasonKind: deriveRefinementReason(executionResult.patchPreview),
+              autonomyHints,
+              escalationDecision,
+              hasExistingRefinementPass: false
+            });
+
+            if (refinementDecision.shouldAttemptRefinement) {
+              refinementAttempted = true;
+              refinementDecision = {
+                ...refinementDecision,
+                attempted: true
+              };
+              refinedAutonomyHints = applyRefinementToAutonomyHints(autonomyHints, refinementDecision);
+              executionResult = await runExecutionPass({
+                passIndex: 1,
+                refinedTask: buildRefinementTask(promptShape.rewrittenTask, refinementDecision),
+                autonomy: refinedAutonomyHints,
+                refinementDecision
+              });
+            }
+          }
+
+          escalationDecision = decidePatchEscalation({
+            workflow: workflowProfile.name,
+            applyMode: workflowProfile.applyMode,
+            patchConfidence: executionResult.patchPreview.confidence,
+            refinementDecision
           });
 
           const retryStrategy = chooseRetryStrategy({
             workflow: workflowProfile.name,
             reasonKind: workflowProfile.applyMode === "preview_only"
               ? "preview_only_stop"
-              : patchPreview ? "completed" : "weak_patch_proposal",
-            autonomyHints
+              : escalationDecision.decision === "require_stronger_evidence" || isPatchPreviewWeak(executionResult.patchPreview)
+                ? "weak_patch_proposal"
+                : "completed",
+            autonomyHints: refinedAutonomyHints
           });
           const controlModel: ControlModelDecisionSummary = {
             selectedWorkflow: workflowProfile.name,
             classification: effectiveClassification,
             promptShape,
-            contextPruning: execution.contextTrace.contextPruning,
-            autonomyHints,
-            retryStrategy
+            contextPruning: executionResult.execution.contextTrace.contextPruning,
+            autonomyHints: refinedAutonomyHints,
+            retryStrategy,
+            refinementDecision,
+            escalationDecision
           };
 
           const persisted = recordPlanResult(session.id, {
@@ -184,16 +342,20 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             workflowProfileOverride: parsed.workflowProfile,
             promptShape,
             plan,
-            patchPreview,
+            patchPreview: executionResult.patchPreview,
             verificationResult: null,
             browserVerificationResult: null,
-            executionTrace: execution.executionTrace,
-            contextTrace: execution.contextTrace,
+            executionTrace: executionResult.execution.executionTrace,
+            contextTrace: {
+              ...executionResult.execution.contextTrace,
+              refinementDecision,
+              escalationDecision
+            },
             toolGovernorAudit: session.governor.getAuditRecords()
           });
 
           return {
-            patchPreview,
+            patchPreview: executionResult.patchPreview,
             verificationResult: null,
             browserVerificationResult: null,
             unifiedVerification: persisted.session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
@@ -201,8 +363,12 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
               terminalVerification: null,
               browserVerification: null
             }),
-            executionTrace: execution.executionTrace,
-            contextTrace: execution.contextTrace,
+            executionTrace: executionResult.execution.executionTrace,
+            contextTrace: {
+              ...executionResult.execution.contextTrace,
+              refinementDecision,
+              escalationDecision
+            },
             toolGovernorAudit: session.governor.getAuditRecords(),
             pendingApproval: persisted.createdApproval,
             sessionStatus: persisted.session.status,
@@ -210,6 +376,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel: persisted.session.latestResult?.controlModel ?? controlModel,
+            refinementAttempted,
             recentHistory: persisted.session.latestResult?.recentHistory ?? {
               timeline: [],
               attempts: []
@@ -227,6 +394,15 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
               workflow: workflowProfile.name,
               reasonKind: "insufficient_context",
               autonomyHints
+            }),
+            refinementDecision: recommendRefinement({
+              workflow: workflowProfile.name,
+              reasonKind: "none"
+            }),
+            escalationDecision: decidePatchEscalation({
+              workflow: workflowProfile.name,
+              applyMode: workflowProfile.applyMode,
+              patchConfidence: null
             })
           };
           return {
@@ -247,6 +423,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             verificationPolicy,
             classification: effectiveClassification,
             controlModel,
+            refinementAttempted: false,
             recentHistory: {
               timeline: [],
               attempts: []
@@ -262,6 +439,10 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       verificationPolicy: patchPreview.verificationPolicy,
       promptShape,
       controlModel: patchPreview.controlModel,
+      refinementDecision: patchPreview.controlModel?.refinementDecision ?? null,
+      escalationDecision: patchPreview.controlModel?.escalationDecision ?? null,
+      refinementAttempted: patchPreview.refinementAttempted ?? false,
+      moreActionBlocked: patchPreview.controlModel?.escalationDecision?.blocked ?? false,
       plan,
       patchPreview: patchPreview.patchPreview,
       verificationResult: patchPreview.verificationResult,

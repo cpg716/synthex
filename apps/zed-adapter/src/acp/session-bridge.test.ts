@@ -87,8 +87,14 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
             rationale: ["test"],
             summary: "autonomy"
           },
-          retryStrategy: null
+          retryStrategy: null,
+          refinementDecision: null,
+          escalationDecision: null
         },
+        refinementDecision: null,
+        escalationDecision: null,
+        refinementAttempted: false,
+        moreActionBlocked: false,
         plan: {
           summary: "s",
           assumptions: [],
@@ -254,8 +260,14 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
             rationale: ["test"],
             summary: "autonomy"
           },
-          retryStrategy: null
+          retryStrategy: null,
+          refinementDecision: null,
+          escalationDecision: null
         },
+        refinementDecision: null,
+        escalationDecision: null,
+        refinementAttempted: false,
+        moreActionBlocked: false,
         plan: {
           summary: "s",
           assumptions: [],

@@ -1,6 +1,8 @@
 import type {
   ControlModelAutonomyHints,
+  ControlModelPatchEscalationDecision,
   ControlModelDecisionTrace,
+  ControlModelRefinementDecision,
   ContextPruneResult,
   ContextTrace,
   ExecutionTrace,
@@ -36,6 +38,8 @@ export interface ExecutePlanInput {
   controlModel?: {
     workflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
     autonomyHints: ControlModelAutonomyHints;
+    refinementDecision?: ControlModelRefinementDecision | null;
+    escalationDecision?: ControlModelPatchEscalationDecision | null;
     initialDecisions?: ControlModelDecisionTrace[];
   };
 }
@@ -113,6 +117,8 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   let grepQuery: string | null = null;
   let extraFileRead: string | null = null;
   let contextPruning: ContextPruneResult | null = null;
+  const refinementDecision = input.controlModel?.refinementDecision ?? null;
+  const escalationDecision = input.controlModel?.escalationDecision ?? null;
   const controlModelDecisions: ControlModelDecisionTrace[] = [
     ...(input.controlModel?.initialDecisions ?? [])
   ];
@@ -247,8 +253,26 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     fileCandidates,
     summaryCandidates,
     preferRepoIntelligence: input.controlModel?.autonomyHints.preferRepoIntelligence,
-    preferGrep: input.controlModel?.autonomyHints.preferGrep
+    preferGrep: input.controlModel?.autonomyHints.preferGrep,
+    refinementMode: refinementDecision?.contextMode ?? "preserve"
   });
+  if (refinementDecision) {
+    controlModelDecisions.push({
+      stage: "refinement_decision",
+      selectedWorkflow: input.controlModel?.workflow,
+      summary: refinementDecision.summary,
+      rationale: [refinementDecision.rationale],
+      nextStep: refinementDecision.nextStep
+    });
+  }
+  if (escalationDecision) {
+    controlModelDecisions.push({
+      stage: "patch_escalation",
+      selectedWorkflow: input.controlModel?.workflow,
+      summary: escalationDecision.summary,
+      rationale: [escalationDecision.reason]
+    });
+  }
   controlModelDecisions.push({
     stage: "context_pruning",
     selectedWorkflow: input.controlModel?.workflow,
@@ -310,7 +334,9 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     languageHintContext,
     grepContext,
     additionalFileContext,
-    contextPruning
+    contextPruning,
+    refinementDecision,
+    escalationDecision
   };
 
   return {

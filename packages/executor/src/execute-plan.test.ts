@@ -40,6 +40,7 @@ test("executePlan uses entry file only for simple task", async () => {
   assert.equal(result.executionTrace.toolDecisions.length > 0, true);
   assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "context_pruning"), true);
   assert.ok(result.contextTrace.contextPruning);
+  assert.equal(result.contextTrace.refinementDecision, null);
 });
 
 test("executePlan uses grep and optionally reads one extra file", async () => {
@@ -70,4 +71,55 @@ test("executePlan uses grep and optionally reads one extra file", async () => {
   assert.equal(result.executionTrace.extraFileRead !== null, true);
   assert.ok(result.contextTrace.contextPruning);
   assert.equal(result.contextTrace.contextPruning?.selectedFiles.includes(entryPath), true);
+});
+
+test("executePlan records refinement guidance in traces", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "exec-loop-refine-"));
+  const entryPath = path.join(tempDir, "entry.ts");
+  const repoPath = path.join(tempDir, "repo-helper.ts");
+  await fs.writeFile(entryPath, "export const view = 1;\n", "utf8");
+  await fs.writeFile(repoPath, "export const helper = view => view;\n", "utf8");
+
+  const result = await executePlan({
+    traceId: "trace-refine",
+    sessionId: "session-refine",
+    task: "Fix UI issue with tighter context",
+    repoPath: tempDir,
+    entryFile: entryPath,
+    entryFileContents: "export const view = 1;\n",
+    plan: basePlan,
+    governor: new ToolGovernor(),
+    controlModel: {
+      workflow: "bugfix",
+      autonomyHints: {
+        previewPreference: "approval_gated",
+        preferRepoIntelligence: true,
+        preferGrep: false,
+        preferVerificationMode: "terminal_first",
+        retryBias: "tighten_context",
+        stopAfterPreview: false,
+        rationale: ["test"],
+        summary: "summary"
+      },
+      refinementDecision: {
+        reasonKind: "weak_patch_preview",
+        strategy: "retry_with_tighter_context",
+        shouldRetry: true,
+        shouldAttemptRefinement: true,
+        attempted: false,
+        maxRefinementPasses: 1,
+        contextMode: "tighter",
+        toolPreference: "prefer_repo_intel",
+        autonomyChange: "verification_escalation",
+        moreActionRecommended: true,
+        blocked: false,
+        rationale: "test rationale",
+        nextStep: "retry once",
+        summary: "refine once"
+      }
+    }
+  });
+
+  assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "refinement_decision"), true);
+  assert.equal(result.contextTrace.refinementDecision?.strategy, "retry_with_tighter_context");
 });

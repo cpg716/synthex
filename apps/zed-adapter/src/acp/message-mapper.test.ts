@@ -76,8 +76,14 @@ const planResponse: AgentPlanResponse = {
       rationale: ["test"],
       summary: "autonomy"
     },
-    retryStrategy: null
+    retryStrategy: null,
+    refinementDecision: null,
+    escalationDecision: null
   },
+  refinementDecision: null,
+  escalationDecision: null,
+  refinementAttempted: false,
+  moreActionBlocked: false,
   plan: {
     summary: "s",
     assumptions: [],
@@ -105,6 +111,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.sessionStatus, "awaiting_approval");
   assert.equal(mapped.workflowProfile.name, "bugfix");
   assert.equal(mapped.controlModel?.selectedWorkflow, "bugfix");
+  assert.equal(mapped.refinementAttempted, false);
   assert.deepEqual(mapped.plan.steps, ["a"]);
   assert.deepEqual(mapped.recentHistory.timeline, []);
 });
@@ -132,6 +139,10 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       unifiedVerification: planResponse.unifiedVerification,
       promptShape: planResponse.promptShape,
       controlModel: planResponse.controlModel,
+      refinementDecision: null,
+      escalationDecision: null,
+      refinementAttempted: false,
+      moreActionBlocked: false,
       plan: planResponse.plan,
       patchPreview: null,
       verificationResult: null,

@@ -74,8 +74,14 @@ test("AgentServerClient maps task plan request payload", async () => {
             rationale: ["test"],
             summary: "autonomy"
           },
-          retryStrategy: null
+          retryStrategy: null,
+          refinementDecision: null,
+          escalationDecision: null
         },
+        refinementDecision: null,
+        escalationDecision: null,
+        refinementAttempted: false,
+        moreActionBlocked: false,
         plan: {
           summary: "s",
           assumptions: [],

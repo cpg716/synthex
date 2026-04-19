@@ -75,7 +75,9 @@ function controlModelSummary(selectedWorkflow: "bugfix" | "investigation" = "bug
       rationale: ["test"],
       summary: "autonomy summary"
     },
-    retryStrategy: null
+    retryStrategy: null,
+    refinementDecision: null,
+    escalationDecision: null
   };
 }
 
@@ -100,7 +102,9 @@ function contextTrace(entryFile: string) {
     languageHintContext: "",
     grepContext: "",
     additionalFileContext: "",
-    contextPruning: null
+    contextPruning: null,
+    refinementDecision: null,
+    escalationDecision: null
   };
 }
 

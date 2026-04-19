@@ -1,4 +1,9 @@
-import type { ContextPruneResult, WorkflowKind } from "./control-model.js";
+import type {
+  ContextPruneResult,
+  ControlModelPatchEscalationDecision,
+  ControlModelRefinementDecision,
+  WorkflowKind
+} from "./control-model.js";
 
 export type ApprovalResult = "auto-approved" | "requires-approval" | "denied" | "cancelled";
 export type ToolRiskLevel = "safe" | "moderate" | "risky" | "destructive";
@@ -12,7 +17,14 @@ export interface ToolGovernorDecisionTrace {
 }
 
 export interface ControlModelDecisionTrace {
-  stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+  stage:
+    | "task_classification"
+    | "prompt_shape"
+    | "workflow_autonomy"
+    | "context_pruning"
+    | "retry_strategy"
+    | "refinement_decision"
+    | "patch_escalation";
   summary: string;
   rationale: string[];
   selectedWorkflow?: WorkflowKind;
@@ -38,4 +50,6 @@ export interface ContextTrace {
   grepContext: string;
   additionalFileContext: string;
   contextPruning: ContextPruneResult | null;
+  refinementDecision: ControlModelRefinementDecision | null;
+  escalationDecision: ControlModelPatchEscalationDecision | null;
 }

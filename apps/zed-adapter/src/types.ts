@@ -76,6 +76,7 @@ export interface ControlModelRetryStrategyShape {
     | "insufficient_context"
     | "weak_patch_proposal"
     | "failed_verification"
+    | "partial_verification"
     | "approval_denial"
     | "preview_only_stop"
     | "verification_not_configured"
@@ -87,6 +88,47 @@ export interface ControlModelRetryStrategyShape {
   summary: string;
 }
 
+export interface ControlModelRefinementDecisionShape {
+  reasonKind:
+    | "weak_patch_preview"
+    | "parsing_instability"
+    | "terminal_verification_failed"
+    | "browser_verification_failed"
+    | "approval_denial"
+    | "preview_only_stop"
+    | "partial_verification"
+    | "none";
+  strategy:
+    | "retry_with_tighter_context"
+    | "retry_with_reduced_context"
+    | "prefer_repo_intel"
+    | "prefer_grep"
+    | "remain_preview_only"
+    | "require_stronger_verification"
+    | "stop";
+  shouldRetry: boolean;
+  shouldAttemptRefinement: boolean;
+  attempted: boolean;
+  maxRefinementPasses: 1;
+  contextMode: "preserve" | "tighter" | "reduced";
+  toolPreference: "preserve" | "prefer_repo_intel" | "prefer_grep";
+  autonomyChange: "preserve" | "deescalate" | "verification_escalation";
+  moreActionRecommended: boolean;
+  blocked: boolean;
+  rationale: string;
+  nextStep: string;
+  summary: string;
+}
+
+export interface ControlModelPatchEscalationDecisionShape {
+  decision: "keep_preview_only" | "allow_apply_after_approval" | "require_stronger_evidence" | "stop";
+  reason: string;
+  summary: string;
+  requiresStrongerVerification: boolean;
+  allowsApplyAfterApproval: boolean;
+  blocked: boolean;
+}
+
 export interface ControlModelDecisionSummaryShape {
   selectedWorkflow: WorkflowKind;
   classification: ControlModelTaskClassificationShape;
@@ -94,6 +136,8 @@ export interface ControlModelDecisionSummaryShape {
   contextPruning: ContextPruningShape | null;
   autonomyHints: ControlModelAutonomyHintsShape;
   retryStrategy: ControlModelRetryStrategyShape | null;
+  refinementDecision: ControlModelRefinementDecisionShape | null;
+  escalationDecision: ControlModelPatchEscalationDecisionShape | null;
 }
 
 export interface VerificationPolicyShape {
@@ -174,7 +218,7 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "patch_escalation";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
@@ -189,6 +233,8 @@ export interface ContextTraceShape {
   grepContext: string;
   additionalFileContext: string;
   contextPruning: ContextPruningShape | null;
+  refinementDecision: ControlModelRefinementDecisionShape | null;
+  escalationDecision: ControlModelPatchEscalationDecisionShape | null;
 }
 
 export interface TerminalVerificationShape {
@@ -247,6 +293,9 @@ export interface SessionTimelineEventShape {
     | "session_created"
     | "task_planned"
     | "patch_preview_generated"
+    | "refinement_decided"
+    | "refinement_attempted"
+    | "patch_escalation_decided"
     | "approval_requested"
     | "approval_decided"
     | "session_resumed"
@@ -276,6 +325,10 @@ export interface SessionAttemptShape {
   completedAt?: string;
   eventIds: string[];
   traceIds: string[];
+  refinementAttempted?: boolean;
+  refinementSummary?: string;
+  escalationSummary?: string;
+  blockedReason?: string;
 }
 
 export interface SessionRecentHistoryShape {
@@ -292,6 +345,10 @@ export interface AgentPlanResponse {
   classification?: ControlModelTaskClassificationShape;
   promptShape?: ControlModelPromptShape;
   controlModel?: ControlModelDecisionSummaryShape;
+  refinementDecision?: ControlModelRefinementDecisionShape | null;
+  escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   verificationResult: TerminalVerificationShape | null;
@@ -316,6 +373,10 @@ export interface AgentResumeResponse {
   message: string;
   workflowProfile: WorkflowProfileShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
+  refinementDecision?: ControlModelRefinementDecisionShape | null;
+  escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;
   verificationResult: TerminalVerificationShape | null;
   browserVerificationResult: BrowserVerificationShape | null;
@@ -329,6 +390,10 @@ export interface AgentLatestSessionResponse {
   status: string;
   workflowProfile?: WorkflowProfileShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
+  refinementDecision?: ControlModelRefinementDecisionShape | null;
+  escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   unifiedVerification?: UnifiedVerificationShape | null;
   latestResult: AgentResumeResponse["latestResult"];
   pendingApprovals: PendingApprovalShape[];
@@ -351,6 +416,10 @@ export interface ZedSessionStartResult {
   verificationPolicy: VerificationPolicyShape;
   unifiedVerification: UnifiedVerificationShape;
   controlModel?: ControlModelDecisionSummaryShape;
+  refinementDecision?: ControlModelRefinementDecisionShape | null;
+  escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   executionTrace: ExecutionTraceShape | null;
@@ -369,6 +438,10 @@ export interface ZedResumeResult {
   message: string;
   workflowProfile: WorkflowProfileShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
+  refinementDecision?: ControlModelRefinementDecisionShape | null;
+  escalationDecision?: ControlModelPatchEscalationDecisionShape | null;
+  refinementAttempted?: boolean;
+  moreActionBlocked?: boolean;
   unifiedVerification: UnifiedVerificationShape;
   pendingApprovals: PendingApprovalShape[];
   terminalVerification: TerminalVerificationShape | null;

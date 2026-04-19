@@ -13,6 +13,8 @@ import type {
   BrowserVerificationResult,
   ContextTrace,
   ControlModelDecisionSummary,
+  ControlModelPatchEscalationDecision,
+  ControlModelRefinementDecision,
   ControlModelRetryStrategy,
   ControlModelTaskClassification,
   ExecutionTrace,
@@ -25,7 +27,7 @@ import type {
   WorkflowKind,
   WorkflowProfile
 } from "@synthex/shared";
-import { chooseRetryStrategy } from "@synthex/control-model";
+import { chooseRetryStrategy, decidePatchEscalation, recommendRefinement } from "@synthex/control-model";
 import { ToolGovernor } from "@synthex/tool-governor";
 import { runBrowserVerification, runVerificationCommand } from "@synthex/tools";
 import { z } from "zod";
@@ -42,6 +44,9 @@ export type SessionEventType =
   | "session_created"
   | "task_planned"
   | "patch_preview_generated"
+  | "refinement_decided"
+  | "refinement_attempted"
+  | "patch_escalation_decided"
   | "approval_requested"
   | "approval_decided"
   | "session_resumed"
@@ -68,7 +73,7 @@ const MAX_SUMMARY_LENGTH = 220;
 const MAX_PAYLOAD_STRING_LENGTH = 140;
 const MAX_PAYLOAD_KEYS = 8;
 const MAX_REASON_LENGTH = 160;
-const SESSION_STORE_VERSION = 2;
+const SESSION_STORE_VERSION = 3;
 
 export interface PendingApproval {
   id: string;
@@ -107,6 +112,10 @@ export interface SessionAttemptRecord {
   completedAt?: string;
   eventIds: string[];
   traceIds: string[];
+  refinementAttempted?: boolean;
+  refinementSummary?: string;
+  escalationSummary?: string;
+  blockedReason?: string;
 }
 
 export interface SessionRecentHistory {
@@ -225,6 +234,9 @@ const sessionTimelineEventSchema = z.object({
     "session_created",
     "task_planned",
     "patch_preview_generated",
+    "refinement_decided",
+    "refinement_attempted",
+    "patch_escalation_decided",
     "approval_requested",
     "approval_decided",
     "session_resumed",
@@ -254,7 +266,11 @@ const sessionAttemptRecordSchema = z.object({
   updatedAt: z.string(),
   completedAt: z.string().optional(),
   eventIds: z.array(z.string()),
-  traceIds: z.array(z.string())
+  traceIds: z.array(z.string()),
+  refinementAttempted: z.boolean().optional(),
+  refinementSummary: z.string().optional(),
+  escalationSummary: z.string().optional(),
+  blockedReason: z.string().optional()
 });
 
 const sessionResultSnapshotSchema = z.object({
@@ -356,7 +372,7 @@ const persistedSessionSchema = z.object({
 });
 
 const persistedStoreSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -490,6 +506,90 @@ function updateLatestRetryStrategy(
   });
 }
 
+function updateLatestRefinementDecision(
+  session: TaskSessionRecord,
+  refinementDecision: ControlModelRefinementDecision | null
+): void {
+  if (!session.latestResult?.controlModel || !refinementDecision) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    controlModel: {
+      ...session.latestResult.controlModel,
+      refinementDecision
+    }
+  };
+  const existingDecision = session.latestResult.executionTrace?.controlModelDecisions.some(
+    (decision) => decision.stage === "refinement_decision" && decision.summary === refinementDecision.summary
+  );
+  if (!existingDecision) {
+    session.latestResult.executionTrace?.controlModelDecisions.push({
+      stage: "refinement_decision",
+      selectedWorkflow: session.latestResult.workflowProfile.name,
+      summary: refinementDecision.summary,
+      rationale: [refinementDecision.rationale],
+      nextStep: refinementDecision.nextStep
+    });
+  }
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.refinementDecision = refinementDecision;
+  }
+}
+
+function updateLatestEscalationDecision(
+  session: TaskSessionRecord,
+  escalationDecision: ControlModelPatchEscalationDecision | null
+): void {
+  if (!session.latestResult?.controlModel || !escalationDecision) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    controlModel: {
+      ...session.latestResult.controlModel,
+      escalationDecision
+    }
+  };
+  const existingDecision = session.latestResult.executionTrace?.controlModelDecisions.some(
+    (decision) => decision.stage === "patch_escalation" && decision.summary === escalationDecision.summary
+  );
+  if (!existingDecision) {
+    session.latestResult.executionTrace?.controlModelDecisions.push({
+      stage: "patch_escalation",
+      selectedWorkflow: session.latestResult.workflowProfile.name,
+      summary: escalationDecision.summary,
+      rationale: [escalationDecision.reason]
+    });
+  }
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.escalationDecision = escalationDecision;
+  }
+}
+
+function buildRefinementAndEscalationForStop(session: TaskSessionRecord, input: {
+  workflow: WorkflowKind;
+  reasonKind: ControlModelRefinementDecision["reasonKind"];
+  unifiedVerification?: UnifiedVerificationResult | null;
+}): {
+  refinementDecision: ControlModelRefinementDecision;
+  escalationDecision: ControlModelPatchEscalationDecision;
+} {
+  const refinementDecision = recommendRefinement({
+    workflow: input.workflow,
+    reasonKind: input.reasonKind,
+    hasExistingRefinementPass: true
+  });
+  const escalationDecision = decidePatchEscalation({
+    workflow: input.workflow,
+    applyMode: session.latestResult?.workflowProfile.applyMode ?? "approval_gated",
+    patchConfidence: session.latestResult?.patchPreview?.confidence ?? null,
+    unifiedVerification: input.unifiedVerification ?? session.latestResult?.unifiedVerification ?? null,
+    refinementDecision
+  });
+  return { refinementDecision, escalationDecision };
+}
+
 function pushBounded<T>(items: T[], next: T, maxItems: number): void {
   items.push(next);
   if (items.length > maxItems) {
@@ -535,7 +635,12 @@ function createAttempt(session: TaskSessionRecord, input: {
 function updateAttempt(
   session: TaskSessionRecord,
   attemptNumber: number | undefined,
-  patch: Partial<Pick<SessionAttemptRecord, "status" | "outcome" | "completedAt">> & { traceIds?: string[] }
+  patch: Partial<
+    Pick<
+      SessionAttemptRecord,
+      "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "escalationSummary" | "blockedReason"
+    >
+  > & { traceIds?: string[] }
 ): void {
   const attempt = getAttempt(session, attemptNumber);
   if (!attempt) {
@@ -550,6 +655,18 @@ function updateAttempt(
   }
   if (patch.traceIds?.length) {
     attempt.traceIds = uniqueStrings([...attempt.traceIds, ...patch.traceIds]);
+  }
+  if (typeof patch.refinementAttempted === "boolean") {
+    attempt.refinementAttempted = patch.refinementAttempted;
+  }
+  if (patch.refinementSummary) {
+    attempt.refinementSummary = truncateText(patch.refinementSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.escalationSummary) {
+    attempt.escalationSummary = truncateText(patch.escalationSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.blockedReason) {
+    attempt.blockedReason = truncateText(patch.blockedReason, MAX_SUMMARY_LENGTH);
   }
   attempt.updatedAt = nowIso();
   if (patch.completedAt) {
@@ -632,8 +749,27 @@ function buildRuntimeErrorResponse(
     attemptNumber: input.attemptNumber,
     timestamp
   });
+  const workflow = session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation";
+  const refinementReason: ControlModelRefinementDecision["reasonKind"] = input.retryReasonKind === "failed_verification"
+    ? "terminal_verification_failed"
+    : input.retryReasonKind === "weak_patch_proposal"
+      ? "weak_patch_preview"
+      : "parsing_instability";
+  const refinementDecision = recommendRefinement({
+    workflow,
+    reasonKind: refinementReason,
+    hasExistingRefinementPass: true
+  });
+  const escalationDecision = decidePatchEscalation({
+    workflow,
+    applyMode: session.latestResult?.workflowProfile.applyMode ?? "approval_gated",
+    patchConfidence: session.latestResult?.patchPreview?.confidence ?? null,
+    refinementDecision
+  });
+  updateLatestRefinementDecision(session, refinementDecision);
+  updateLatestEscalationDecision(session, escalationDecision);
   updateLatestRetryStrategy(session, chooseRetryStrategy({
-    workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+    workflow,
     reasonKind: input.retryReasonKind ?? "insufficient_context"
   }));
   session.updatedAt = timestamp;
@@ -723,13 +859,15 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
         likelyTargets: input.entryFile ? [input.entryFile] : [],
         suggestedTools: []
       };
-  const recoveredContextPruning = (input.latestResult as { contextTrace?: { contextPruning?: ControlModelDecisionSummary["contextPruning"] } } | null)?.contextTrace?.contextPruning ?? null;
-  const recoveredControlModel = input.latestResult?.controlModel ?? {
-    selectedWorkflow: recoveredProfile.name,
+  const recoveredContextTrace = (input.latestResult?.contextTrace ?? null) as Partial<ContextTrace> | null;
+  const recoveredContextPruning = recoveredContextTrace?.contextPruning ?? null;
+  const storedControlModel = (input.latestResult?.controlModel ?? null) as Partial<ControlModelDecisionSummary> | null;
+  const recoveredControlModel: ControlModelDecisionSummary = {
+    selectedWorkflow: storedControlModel?.selectedWorkflow ?? recoveredProfile.name,
     classification,
-    promptShape: recoveredPromptShape,
-    contextPruning: recoveredContextPruning,
-    autonomyHints: {
+    promptShape: storedControlModel?.promptShape?.rewrittenTask ? storedControlModel.promptShape : recoveredPromptShape,
+    contextPruning: storedControlModel?.contextPruning ?? recoveredContextPruning,
+    autonomyHints: storedControlModel?.autonomyHints ?? {
       previewPreference: recoveredProfile.applyMode === "preview_only" ? "preview_first" : "approval_gated",
       preferRepoIntelligence: recoveredProfile.executionBudget.allowExtraFileRead,
       preferGrep: recoveredProfile.executionBudget.allowGrep,
@@ -741,8 +879,10 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
       rationale: ["Recovered legacy control-model summary from persisted session state."],
       summary: `Recovered ${recoveredProfile.name} orchestration summary from durable session state.`
     },
-    retryStrategy: null
-  } satisfies ControlModelDecisionSummary;
+    retryStrategy: storedControlModel?.retryStrategy ?? null,
+    refinementDecision: storedControlModel?.refinementDecision ?? null,
+    escalationDecision: storedControlModel?.escalationDecision ?? null
+  };
 
   const session: TaskSessionRecord = {
     id: input.id,
@@ -764,6 +904,19 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
           workflowProfile: recoveredProfile,
           verificationPolicy: recoveredPolicy,
           unifiedVerification: recoveredUnified,
+          contextTrace: recoveredContextTrace
+            ? {
+                ...recoveredContextTrace,
+                contextSources: recoveredContextTrace.contextSources ?? [],
+                repoIntelligenceContext: recoveredContextTrace.repoIntelligenceContext ?? "No repo-intelligence context.",
+                languageHintContext: recoveredContextTrace.languageHintContext ?? "No language-intelligence hints.",
+                grepContext: recoveredContextTrace.grepContext ?? "No grep_search results.",
+                additionalFileContext: recoveredContextTrace.additionalFileContext ?? "No additional file context.",
+                contextPruning: recoveredContextTrace.contextPruning ?? recoveredControlModel.contextPruning ?? null,
+                refinementDecision: recoveredContextTrace.refinementDecision ?? recoveredControlModel.refinementDecision ?? null,
+                escalationDecision: recoveredContextTrace.escalationDecision ?? recoveredControlModel.escalationDecision ?? null
+              } as ContextTrace
+            : null,
           recentHistory: {
             timeline: input.latestResult.recentHistory?.timeline ?? input.timeline.slice(-RECENT_TIMELINE_EVENTS),
             attempts: input.latestResult.recentHistory?.attempts ?? input.attempts.slice(-RECENT_ATTEMPTS)
@@ -1101,6 +1254,8 @@ export function recordPlanResult(
     toolGovernorAudit: input.toolGovernorAudit,
     recentHistory: getRecentHistory(session)
   };
+  updateLatestRefinementDecision(session, input.controlModel.refinementDecision);
+  updateLatestEscalationDecision(session, input.controlModel.escalationDecision);
 
   recordTimelineEvent(session, {
     type: "task_planned",
@@ -1115,6 +1270,58 @@ export function recordPlanResult(
     traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
     attemptNumber: attempt.attemptNumber
   });
+
+  if (input.controlModel.refinementDecision) {
+    recordTimelineEvent(session, {
+      type: "refinement_decided",
+      summary: input.controlModel.refinementDecision.summary,
+      payload: {
+        reason: input.controlModel.refinementDecision.reasonKind,
+        strategy: input.controlModel.refinementDecision.strategy,
+        attempted: input.controlModel.refinementDecision.attempted,
+        blocked: input.controlModel.refinementDecision.blocked
+      },
+      traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
+      attemptNumber: attempt.attemptNumber
+    });
+    updateAttempt(session, attempt.attemptNumber, {
+      refinementAttempted: input.controlModel.refinementDecision.attempted,
+      refinementSummary: input.controlModel.refinementDecision.summary,
+      blockedReason: input.controlModel.refinementDecision.blocked ? input.controlModel.refinementDecision.rationale : undefined
+    });
+  }
+
+  if (input.controlModel.refinementDecision?.attempted) {
+    recordTimelineEvent(session, {
+      type: "refinement_attempted",
+      summary: `Refinement attempted: ${input.controlModel.refinementDecision.nextStep}`,
+      payload: {
+        contextMode: input.controlModel.refinementDecision.contextMode,
+        toolPreference: input.controlModel.refinementDecision.toolPreference
+      },
+      traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
+      attemptNumber: attempt.attemptNumber
+    });
+  }
+
+  if (input.controlModel.escalationDecision) {
+    recordTimelineEvent(session, {
+      type: "patch_escalation_decided",
+      summary: input.controlModel.escalationDecision.summary,
+      payload: {
+        decision: input.controlModel.escalationDecision.decision,
+        blocked: input.controlModel.escalationDecision.blocked,
+        allowApply: input.controlModel.escalationDecision.allowsApplyAfterApproval,
+        strongerVerification: input.controlModel.escalationDecision.requiresStrongerVerification
+      },
+      traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
+      attemptNumber: attempt.attemptNumber
+    });
+    updateAttempt(session, attempt.attemptNumber, {
+      escalationSummary: input.controlModel.escalationDecision.summary,
+      blockedReason: input.controlModel.escalationDecision.blocked ? input.controlModel.escalationDecision.reason : undefined
+    });
+  }
 
   if (input.patchPreview) {
     recordTimelineEvent(session, {
@@ -1175,6 +1382,26 @@ export function recordPlanResult(
       return { session, createdApproval };
     }
 
+    if (input.controlModel.escalationDecision && !input.controlModel.escalationDecision.allowsApplyAfterApproval) {
+      session.status = input.controlModel.escalationDecision.blocked ? "failed" : "active";
+      updateLatestRetryStrategy(session, input.controlModel.retryStrategy);
+      updateLatestRefinementDecision(session, input.controlModel.refinementDecision);
+      updateLatestEscalationDecision(session, input.controlModel.escalationDecision);
+      updateAttempt(session, attempt.attemptNumber, {
+        status: input.controlModel.escalationDecision.blocked ? "failed" : "blocked",
+        outcome: input.controlModel.escalationDecision.summary,
+        completedAt: nowIso(),
+        refinementAttempted: input.controlModel.refinementDecision?.attempted ?? false,
+        refinementSummary: input.controlModel.refinementDecision?.summary,
+        escalationSummary: input.controlModel.escalationDecision.summary,
+        blockedReason: input.controlModel.escalationDecision.reason
+      });
+      session.updatedAt = nowIso();
+      syncLatestResultRecentHistory(session);
+      persistSessions("record-plan-result-escalation-gated");
+      return { session, createdApproval };
+    }
+
     const decision = session.governor.evaluateAction({
       traceId: input.executionTrace?.traceId ?? `trace-${Date.now()}`,
       sessionId: session.id,
@@ -1219,21 +1446,30 @@ export function recordPlanResult(
       updateAttempt(session, attempt.attemptNumber, {
         status: "awaiting_approval",
         outcome: `Awaiting approval to apply ${compactPath(input.patchPreview.filePath)}.`,
-        traceIds: [approval.traceId]
+        traceIds: [approval.traceId],
+        refinementAttempted: input.controlModel.refinementDecision?.attempted ?? false,
+        refinementSummary: input.controlModel.refinementDecision?.summary,
+        escalationSummary: input.controlModel.escalationDecision?.summary
       });
     } else {
       updateLatestRetryStrategy(session, input.controlModel.retryStrategy);
       updateAttempt(session, attempt.attemptNumber, {
         status: decision.result === "auto-approved" ? "ready_to_resume" : "blocked",
         outcome: truncateText(`Governor decision: ${decision.result}. ${decision.reason}`, MAX_SUMMARY_LENGTH),
-        traceIds: [decision.traceId]
+        traceIds: [decision.traceId],
+        refinementAttempted: input.controlModel.refinementDecision?.attempted ?? false,
+        refinementSummary: input.controlModel.refinementDecision?.summary,
+        escalationSummary: input.controlModel.escalationDecision?.summary
       });
     }
   } else {
     updateAttempt(session, attempt.attemptNumber, {
       status: "planned",
       outcome: "Plan completed without patch preview.",
-      completedAt: nowIso()
+      completedAt: nowIso(),
+      refinementAttempted: input.controlModel.refinementDecision?.attempted ?? false,
+      refinementSummary: input.controlModel.refinementDecision?.summary,
+      escalationSummary: input.controlModel.escalationDecision?.summary
     });
   }
 
@@ -1290,6 +1526,12 @@ export function decideApproval(
     attemptNumber: attempt?.attemptNumber
   });
   if (decision !== "approve") {
+    const { refinementDecision, escalationDecision } = buildRefinementAndEscalationForStop(session, {
+      workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      reasonKind: "approval_denial"
+    });
+    updateLatestRefinementDecision(session, refinementDecision);
+    updateLatestEscalationDecision(session, escalationDecision);
     updateLatestRetryStrategy(session, chooseRetryStrategy({
       workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
       reasonKind: "approval_denial"
@@ -1301,7 +1543,10 @@ export function decideApproval(
       ? `Approval granted for ${compactPath(approval.targetFilePath)}.`
       : `${decision === "deny" ? "Approval denied" : "Approval cancelled"} for ${compactPath(approval.targetFilePath)}.`,
     traceIds: [approval.traceId],
-    completedAt: decision === "approve" ? undefined : approval.decidedAt
+    completedAt: decision === "approve" ? undefined : approval.decidedAt,
+    refinementSummary: decision === "approve" ? undefined : session.latestResult?.controlModel?.refinementDecision?.summary,
+    escalationSummary: decision === "approve" ? undefined : session.latestResult?.controlModel?.escalationDecision?.summary,
+    blockedReason: decision === "approve" ? undefined : session.latestResult?.controlModel?.escalationDecision?.reason
   });
   syncLatestResultRecentHistory(session);
   persistSessions("decide-approval");
@@ -1373,6 +1618,13 @@ export async function resumeSession(
       terminalVerification: session.latestResult?.verificationResult ?? null,
       browserVerification: session.latestResult?.browserVerificationResult ?? null
     });
+    const { refinementDecision, escalationDecision } = buildRefinementAndEscalationForStop(session, {
+      workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      reasonKind: session.status === "denied" ? "approval_denial" : "preview_only_stop",
+      unifiedVerification: existingUnifiedVerification
+    });
+    updateLatestRefinementDecision(session, refinementDecision);
+    updateLatestEscalationDecision(session, escalationDecision);
     updateLatestRetryStrategy(session, chooseRetryStrategy({
       workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
       reasonKind: session.status === "denied" ? "approval_denial" : "preview_only_stop"
@@ -1444,6 +1696,12 @@ export async function resumeSession(
   });
 
   if (decision.result !== "auto-approved") {
+    const { refinementDecision, escalationDecision } = buildRefinementAndEscalationForStop(session, {
+      workflow: workflowProfile.name,
+      reasonKind: "approval_denial"
+    });
+    updateLatestRefinementDecision(session, refinementDecision);
+    updateLatestEscalationDecision(session, escalationDecision);
     updateLatestRetryStrategy(session, chooseRetryStrategy({
       workflow: workflowProfile.name,
       reasonKind: "approval_denial"
@@ -1452,7 +1710,10 @@ export async function resumeSession(
       status: "blocked",
       outcome: "Resume blocked because policy did not auto-approve the action.",
       completedAt: nowIso(),
-      traceIds: [decision.traceId]
+      traceIds: [decision.traceId],
+      refinementSummary: refinementDecision.summary,
+      escalationSummary: escalationDecision.summary,
+      blockedReason: escalationDecision.reason
     });
     const blockedUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
       policyDecision: session.latestResult?.verificationPolicy ?? verificationPolicy,
@@ -1790,10 +2051,33 @@ export async function resumeSession(
     terminalVerification: verificationResult,
     browserVerification: browserVerificationResult
   });
+  const refinementReasonKind: ControlModelRefinementDecision["reasonKind"] = unifiedVerification.overallStatus === "fail"
+    ? (browserVerificationResult && !browserVerificationResult.success
+        ? "browser_verification_failed"
+        : "terminal_verification_failed")
+    : unifiedVerification.overallStatus === "partial"
+      ? "partial_verification"
+      : "none";
+  const refinementDecision = recommendRefinement({
+    workflow: workflowProfile.name,
+    reasonKind: refinementReasonKind,
+    hasExistingRefinementPass: true
+  });
+  const escalationDecision = decidePatchEscalation({
+    workflow: workflowProfile.name,
+    applyMode: workflowProfile.applyMode,
+    patchConfidence: patch.confidence,
+    unifiedVerification,
+    refinementDecision
+  });
+  updateLatestRefinementDecision(session, refinementDecision);
+  updateLatestEscalationDecision(session, escalationDecision);
   updateLatestRetryStrategy(session, chooseRetryStrategy({
     workflow: workflowProfile.name,
     reasonKind: unifiedVerification.overallStatus === "fail"
       ? "failed_verification"
+      : unifiedVerification.overallStatus === "partial"
+        ? "partial_verification"
       : !verificationCommand && verificationPolicy.terminal === "required"
         ? "verification_not_configured"
         : "completed",
@@ -1805,7 +2089,9 @@ export async function resumeSession(
     payload: {
       overallStatus: unifiedVerification.overallStatus,
       verificationDecision: unifiedVerification.verificationDecision,
-      retry: session.latestResult?.controlModel?.retryStrategy?.summary ?? "No retry summary."
+      retry: session.latestResult?.controlModel?.retryStrategy?.summary ?? "No retry summary.",
+      refinement: refinementDecision.summary,
+      escalation: escalationDecision.summary
     },
     traceIds: unifiedVerification.traceIds,
     attemptNumber: attempt.attemptNumber
@@ -1820,7 +2106,10 @@ export async function resumeSession(
       verificationResult?.trace.traceId ?? null,
       browserVerificationResult?.trace.traceId ?? null,
       ...unifiedVerification.traceIds
-    ])
+    ]),
+    refinementSummary: refinementDecision.summary,
+    escalationSummary: escalationDecision.summary,
+    blockedReason: escalationDecision.blocked ? escalationDecision.reason : undefined
   });
 
   session.latestResult = session.latestResult
@@ -1831,7 +2120,18 @@ export async function resumeSession(
         verificationResult,
         browserVerificationResult,
         unifiedVerification,
-        controlModel: session.latestResult.controlModel,
+        controlModel: {
+          ...session.latestResult.controlModel,
+          refinementDecision,
+          escalationDecision
+        },
+        contextTrace: session.latestResult.contextTrace
+          ? {
+              ...session.latestResult.contextTrace,
+              refinementDecision,
+              escalationDecision
+            }
+          : null,
         toolGovernorAudit: session.governor.getAuditRecords(),
         recentHistory: getRecentHistory(session)
       }

@@ -18,6 +18,7 @@ export interface PruneContextInput {
   summaryCandidates: ContextSummaryCandidate[];
   preferRepoIntelligence?: boolean;
   preferGrep?: boolean;
+  refinementMode?: "preserve" | "tighter" | "reduced";
 }
 
 function sourcePriority(source: ContextFileCandidate["source"], input: PruneContextInput): number {
@@ -34,8 +35,18 @@ function sourcePriority(source: ContextFileCandidate["source"], input: PruneCont
 }
 
 export function pruneContext(input: PruneContextInput): ContextPruneResult {
-  const maxFiles = input.workflow === "investigation" || input.workflow === "review" ? 2 : 3;
-  const maxSummaries = input.workflow === "investigation" || input.workflow === "review" ? 3 : 5;
+  const baseMaxFiles = input.workflow === "investigation" || input.workflow === "review" ? 2 : 3;
+  const baseMaxSummaries = input.workflow === "investigation" || input.workflow === "review" ? 3 : 5;
+  const maxFiles = input.refinementMode === "reduced"
+    ? Math.max(1, baseMaxFiles - 1)
+    : input.refinementMode === "tighter"
+      ? Math.max(2, baseMaxFiles - 1)
+      : baseMaxFiles;
+  const maxSummaries = input.refinementMode === "reduced"
+    ? Math.max(2, baseMaxSummaries - 2)
+    : input.refinementMode === "tighter"
+      ? Math.max(3, baseMaxSummaries - 1)
+      : baseMaxSummaries;
   const selectedFiles = [...input.fileCandidates]
     .sort((a, b) => (sourcePriority(b.source, input) + (b.score ?? 0)) - (sourcePriority(a.source, input) + (a.score ?? 0)))
     .map((item) => item.path)
@@ -68,7 +79,7 @@ export function pruneContext(input: PruneContextInput): ContextPruneResult {
     selectedSummaries,
     droppedItems,
     preferredSources,
-    rationale: `Kept ${selectedFiles.length} file candidates and ${selectedSummaries.length} compact summaries for the ${input.workflow} workflow.`,
-    summary: `Context pruning kept ${selectedFiles.length} files and ${selectedSummaries.length} summaries.`
+    rationale: `Kept ${selectedFiles.length} file candidates and ${selectedSummaries.length} compact summaries for the ${input.workflow} workflow${input.refinementMode && input.refinementMode !== "preserve" ? ` with ${input.refinementMode} refinement` : ""}.`,
+    summary: `Context pruning kept ${selectedFiles.length} files and ${selectedSummaries.length} summaries${input.refinementMode && input.refinementMode !== "preserve" ? ` (${input.refinementMode})` : ""}.`
   };
 }

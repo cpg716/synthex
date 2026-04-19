@@ -115,8 +115,14 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
             rationale: ["stub"],
             summary: "autonomy"
           },
-          retryStrategy: null
+          retryStrategy: null,
+          refinementDecision: null,
+          escalationDecision: null
         },
+        refinementDecision: null,
+        escalationDecision: null,
+        refinementAttempted: false,
+        moreActionBlocked: false,
         plan: {
           summary: "stub",
           assumptions: [],
@@ -209,8 +215,14 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
             rationale: ["stub"],
             summary: "autonomy"
           },
-          retryStrategy: null
+          retryStrategy: null,
+          refinementDecision: null,
+          escalationDecision: null
         },
+        refinementDecision: null,
+        escalationDecision: null,
+        refinementAttempted: false,
+        moreActionBlocked: false,
         unifiedVerification: {
           overallStatus: "not_run",
           verificationDecision: "not_run",

@@ -238,6 +238,79 @@ test("session denial prevents apply on resume", async () => {
     assert.equal(resumed.statusCode, 200);
     const resumeBody = resumed.json() as any;
     assert.equal(resumeBody.applied, false);
+    assert.equal(resumeBody.refinementDecision?.reasonKind, "approval_denial");
+    assert.equal(resumeBody.controlModel?.escalationDecision?.allowsApplyAfterApproval, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("session resume surfaces partial verification de-escalation", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-partial-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const pv = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          filePath: entryFile,
+          beforeSnippet: "const pv = 1;\n",
+          afterSnippet: "const pv = 2;\n",
+          rationale: "r",
+          confidence: 0.8
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+    });
+    const body = planned.json() as any;
+    const sessionId = body.sessionId as string;
+    const approvalId = body.pendingApproval?.id as string;
+
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/approvals/${approvalId}`,
+      payload: { decision: "approve" }
+    });
+
+    const resumed = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/resume`,
+      payload: {}
+    });
+    assert.equal(resumed.statusCode, 200);
+    const resumeBody = resumed.json() as any;
+    assert.equal(resumeBody.unifiedVerification?.overallStatus, "partial");
+    assert.equal(resumeBody.controlModel?.refinementDecision?.reasonKind, "partial_verification");
+    assert.equal(resumeBody.controlModel?.escalationDecision?.decision, "require_stronger_evidence");
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

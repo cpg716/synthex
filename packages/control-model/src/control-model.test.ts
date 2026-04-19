@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAutonomyHints } from "./autonomy-hints.js";
+import { decidePatchEscalation } from "./patch-escalation.js";
 import { pruneContext } from "./context-pruner.js";
 import { buildPromptShape } from "./prompt-builder.js";
+import { recommendRefinement } from "./refinement-model.js";
 import { chooseRetryStrategy } from "./retry-strategy.js";
 import { classifyTask } from "./task-classifier.js";
 
@@ -69,6 +71,26 @@ test("chooseRetryStrategy distinguishes verification failure from preview-only s
   });
   assert.equal(previewStop.shouldRetry, false);
   assert.equal(previewStop.strategy, "stop");
+});
+
+test("recommendRefinement chooses one bounded refinement pass for weak previews", () => {
+  const refinement = recommendRefinement({
+    workflow: "bugfix",
+    reasonKind: "weak_patch_preview"
+  });
+  assert.equal(refinement.shouldAttemptRefinement, true);
+  assert.equal(refinement.contextMode, "tighter");
+  assert.equal(refinement.toolPreference, "prefer_repo_intel");
+});
+
+test("decidePatchEscalation requires stronger evidence for weak previews", () => {
+  const escalation = decidePatchEscalation({
+    workflow: "bugfix",
+    applyMode: "approval_gated",
+    patchConfidence: 0.2
+  });
+  assert.equal(escalation.decision, "require_stronger_evidence");
+  assert.equal(escalation.allowsApplyAfterApproval, false);
 });
 
 test("buildPromptShape carries workflow-aware constraints and likely targets", () => {

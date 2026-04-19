@@ -175,6 +175,9 @@ export default function App() {
                       <p><strong>Trigger:</strong> {attempt.trigger}</p>
                       <p><strong>Reason:</strong> {attempt.reason}</p>
                       <p><strong>Outcome:</strong> {attempt.outcome}</p>
+                      <p><strong>Refinement:</strong> {attempt.refinementSummary ?? "none"}</p>
+                      <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
+                      {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
                       <p><strong>Started:</strong> {attempt.startedAt}</p>
                       <p><strong>Updated:</strong> {attempt.updatedAt}</p>
                       {attempt.completedAt && <p><strong>Completed:</strong> {attempt.completedAt}</p>}
@@ -222,6 +225,10 @@ export default function App() {
             <p><strong>Autonomy Summary:</strong> {result.controlModel?.autonomyHints?.summary ?? "No autonomy summary."}</p>
             <p><strong>Context Pruning:</strong> {result.controlModel?.contextPruning?.summary ?? "No context pruning summary."}</p>
             <p><strong>Retry Summary:</strong> {result.controlModel?.retryStrategy?.summary ?? "No retry strategy."}</p>
+            <p><strong>Refinement Decision:</strong> {result.controlModel?.refinementDecision?.summary ?? "No refinement decision."}</p>
+            <p><strong>Escalation Decision:</strong> {result.controlModel?.escalationDecision?.summary ?? "No escalation decision."}</p>
+            <p><strong>Refinement Attempted:</strong> {result.refinementAttempted ? "yes" : "no"}</p>
+            <p><strong>More Action Blocked:</strong> {result.moreActionBlocked ? "yes" : "no"}</p>
             <pre>{JSON.stringify(result.controlModel, null, 2)}</pre>
           </section>
 
