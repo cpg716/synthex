@@ -23,6 +23,7 @@ import type {
   PatchRemediationApplyOutcome,
   PatchRemediationApprovalState,
   PatchRemediationVerification,
+  PatchRemediationVerificationHints,
   PatchRemediationSummary,
   PatchPreview,
   PatchApplyResult,
@@ -44,6 +45,7 @@ import {
 } from "./workflow-policy.js";
 import { buildUnifiedVerificationResult } from "./verification-policy.js";
 import { buildVerificationAwareRefinementInput } from "./refinement-inputs.js";
+import { deriveRemediationVerificationSelection } from "./remediation-verification-hints.js";
 
 export type SessionStatus = "active" | "awaiting_approval" | "ready_to_resume" | "applied" | "denied" | "failed";
 export type ApprovalDecision = "approve" | "deny" | "cancel";
@@ -63,6 +65,7 @@ export type SessionEventType =
   | "remediation_suggested"
   | "repreview_generated"
   | "remediation_apply_started"
+  | "remediation_verification_hint_selected"
   | "terminal_verification_run"
   | "browser_verification_run"
   | "verification_result_aggregated"
@@ -85,7 +88,7 @@ const MAX_SUMMARY_LENGTH = 220;
 const MAX_PAYLOAD_STRING_LENGTH = 140;
 const MAX_PAYLOAD_KEYS = 8;
 const MAX_REASON_LENGTH = 160;
-const SESSION_STORE_VERSION = 7;
+const SESSION_STORE_VERSION = 8;
 const MIN_APPLY_CONFIDENCE = 0.5;
 
 export interface PendingApproval {
@@ -136,6 +139,7 @@ export interface SessionAttemptRecord {
   escalationSummary?: string;
   remediationSummary?: string;
   rePreviewSummary?: string;
+  remediationVerificationHintSummary?: string;
   remediationVerificationSummary?: string;
   blockedReason?: string;
 }
@@ -299,6 +303,23 @@ const patchApplyResultSchema = z.object({
   source: z.literal("patch-apply-v1")
 });
 
+const patchRemediationVerificationHintsSchema = z.object({
+  filePath: z.string(),
+  fileLanguage: z.string(),
+  workspaceScope: z.string().nullable(),
+  suggestedModes: z.array(z.enum(["terminal", "browser"])),
+  uiVerificationPreference: z.enum(["browser_preferred", "terminal_preferred", "not_suggested"]),
+  likelyTestCommand: z.string().nullable(),
+  likelyLintCommand: z.string().nullable(),
+  likelyTypecheckCommand: z.string().nullable(),
+  selectedTerminalCommand: z.string().nullable(),
+  relatedFiles: z.array(z.string()),
+  confidence: z.number(),
+  summary: z.string(),
+  rationale: z.array(z.string()),
+  source: z.literal("patch-remediation-verification-hints-v1")
+});
+
 const patchRemediationSummarySchema = z.object({
   filesApplied: z.array(z.string()),
   unresolvedFiles: z.array(z.string()),
@@ -340,13 +361,17 @@ const patchRemediationSummarySchema = z.object({
         traceId: z.string(),
         source: z.literal("patch-remediation-apply-v1")
       }).nullable(),
-      verification: z.object({
+  verification: z.object({
         filePath: z.string(),
+        selectedMode: z.enum(["terminal", "browser", "not_available"]).optional().default("not_available"),
         modesUsed: z.array(z.enum(["terminal", "browser"])),
         attempted: z.boolean(),
         status: z.enum(["pass", "fail", "partial", "blocked", "not_available"]),
         summary: z.string(),
         evidenceSummary: z.string().optional(),
+        selectedVerificationHints: patchRemediationVerificationHintsSchema.nullable().optional().default(null),
+        verificationHintSummary: z.string().optional(),
+        selectionReason: z.string().optional(),
         resolved: z.boolean(),
         terminalCommand: z.string().optional(),
         terminalTraceId: z.string().nullable().optional(),
@@ -390,6 +415,7 @@ const sessionTimelineEventSchema = z.object({
     "remediation_suggested",
     "repreview_generated",
     "remediation_apply_started",
+    "remediation_verification_hint_selected",
     "terminal_verification_run",
     "browser_verification_run",
     "verification_result_aggregated",
@@ -422,6 +448,7 @@ const sessionAttemptRecordSchema = z.object({
   escalationSummary: z.string().optional(),
   remediationSummary: z.string().optional(),
   rePreviewSummary: z.string().optional(),
+  remediationVerificationHintSummary: z.string().optional(),
   remediationVerificationSummary: z.string().optional(),
   blockedReason: z.string().optional()
 });
@@ -528,7 +555,7 @@ const persistedSessionSchema = z.object({
 });
 
 const persistedStoreSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -593,35 +620,6 @@ function uniqueStrings(values: Array<string | undefined | null>): string[] {
         .map((value) => value.trim())
     )
   );
-}
-
-function isUiLikeFile(filePath: string): boolean {
-  return /(?:^|\/)(ui|components?|pages?|screens?|views?)\b/i.test(filePath)
-    || /\.(tsx|jsx|html|css|scss|less|vue|svelte)$/i.test(filePath);
-}
-
-function buildFocusedVerificationCommand(template: string | undefined, repoPath: string, filePath: string): string | null {
-  if (!template?.trim()) {
-    return null;
-  }
-
-  const relativeFilePath = path.relative(repoPath, filePath) || path.basename(filePath);
-  const replacements: Record<string, string> = {
-    "{filePath}": filePath,
-    "{relativeFilePath}": relativeFilePath,
-    "{fileName}": path.basename(filePath)
-  };
-
-  let output = template;
-  let replaced = false;
-  for (const [token, value] of Object.entries(replacements)) {
-    if (output.includes(token)) {
-      output = output.split(token).join(value);
-      replaced = true;
-    }
-  }
-
-  return replaced ? output : null;
 }
 
 function summarizeVerificationOutput(result: VerificationResult): string {
@@ -1169,14 +1167,22 @@ async function runFileScopedRemediationVerification(input: {
   approval: PendingApproval;
   attemptNumber: number;
 }): Promise<PatchRemediationVerification> {
-  const terminalCommand = buildFocusedVerificationCommand(
-    input.session.defaultVerificationCommand,
-    input.session.repoPath,
-    input.filePath
-  );
-  const browserInput = input.session.defaultBrowserVerification && isUiLikeFile(input.filePath)
-    ? input.session.defaultBrowserVerification
-    : null;
+  const selection = await deriveRemediationVerificationSelection({
+    repoPath: input.session.repoPath,
+    filePath: input.filePath,
+    defaultVerificationCommand: input.session.defaultVerificationCommand,
+    defaultBrowserVerification: input.session.defaultBrowserVerification ?? null
+  });
+  const terminalCommand = selection.terminalCommand;
+  const browserInput = selection.browserInput;
+  const selectedVerificationHints = selection.selectedVerificationHints;
+  const verificationHintSummary = selectedVerificationHints.summary;
+  const selectionReason = selection.selectionReason;
+  const selectedMode: "terminal" | "browser" | "not_available" = browserInput
+    ? "browser"
+    : terminalCommand
+      ? "terminal"
+      : "not_available";
   const modesUsed: Array<"terminal" | "browser"> = [];
   let terminalTraceId: string | null = null;
   let browserTraceId: string | null = null;
@@ -1184,14 +1190,32 @@ async function runFileScopedRemediationVerification(input: {
   let browserResult: BrowserVerificationResult | null = null;
   let blocked = false;
 
+  recordTimelineEvent(input.session, {
+    type: "remediation_verification_hint_selected",
+    summary: verificationHintSummary,
+      payload: {
+        filePath: input.filePath,
+        primaryMode: selectedMode,
+        suggestedModes: selectedVerificationHints.suggestedModes.join(", ") || "none",
+        workspaceScope: selectedVerificationHints.workspaceScope ?? null,
+        confidence: Number(selectedVerificationHints.confidence.toFixed(2))
+    },
+    traceIds: [input.approval.traceId],
+    attemptNumber: input.attemptNumber
+  });
+
   if (!terminalCommand && !browserInput) {
     return {
       filePath: input.filePath,
+      selectedMode,
       modesUsed: [],
       attempted: false,
       status: "not_available",
       summary: `No safe file-scoped verification path is configured for ${compactPath(input.filePath)}.`,
-      evidenceSummary: "No placeholder-based terminal command or focused browser target was available.",
+      evidenceSummary: selectionReason,
+      selectedVerificationHints,
+      verificationHintSummary,
+      selectionReason,
       resolved: true,
       terminalCommand: undefined,
       terminalTraceId: null,
@@ -1201,7 +1225,7 @@ async function runFileScopedRemediationVerification(input: {
     };
   }
 
-  if (terminalCommand) {
+  if (selectedMode === "terminal" && terminalCommand) {
     terminalTraceId = `${input.approval.traceId}-remediation-verify-terminal`;
     const decision = input.session.governor.evaluateAction({
       traceId: terminalTraceId,
@@ -1276,7 +1300,7 @@ async function runFileScopedRemediationVerification(input: {
     }
   }
 
-  if (browserInput) {
+  if (selectedMode === "browser" && browserInput) {
     const browserTraceBase = `${input.approval.traceId}-remediation-browser`;
     const openDecision = input.session.governor.evaluateAction({
       traceId: `${browserTraceBase}-open`,
@@ -1387,6 +1411,8 @@ async function runFileScopedRemediationVerification(input: {
         : `No safe focused re-verification path was available for ${compactPath(input.filePath)}.`;
   const evidenceSummary = truncateText(
     [
+      verificationHintSummary,
+      selectionReason,
       terminalResult ? summarizeVerificationOutput(terminalResult) : null,
       browserResult ? summarizeBrowserVerification(browserResult) : null,
       blocked && !attempted ? "Verification was blocked by policy." : null
@@ -1412,11 +1438,15 @@ async function runFileScopedRemediationVerification(input: {
 
   return {
     filePath: input.filePath,
+    selectedMode,
     modesUsed,
     attempted,
     status,
     summary,
     evidenceSummary: evidenceSummary || undefined,
+    selectedVerificationHints,
+    verificationHintSummary,
+    selectionReason,
     resolved: status === "pass" || status === "not_available",
     terminalCommand: terminalCommand ?? undefined,
     terminalTraceId,
@@ -1475,6 +1505,7 @@ function updateAttempt(
     Pick<
       SessionAttemptRecord,
       "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "refinementInputSummary" | "escalationSummary" | "remediationSummary" | "rePreviewSummary" | "remediationVerificationSummary" | "blockedReason"
+      | "remediationVerificationHintSummary"
     >
   > & { traceIds?: string[] }
 ): void {
@@ -1509,6 +1540,9 @@ function updateAttempt(
   }
   if (patch.rePreviewSummary) {
     attempt.rePreviewSummary = truncateText(patch.rePreviewSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.remediationVerificationHintSummary) {
+    attempt.remediationVerificationHintSummary = truncateText(patch.remediationVerificationHintSummary, MAX_SUMMARY_LENGTH);
   }
   if (patch.remediationVerificationSummary) {
     attempt.remediationVerificationSummary = truncateText(patch.remediationVerificationSummary, MAX_SUMMARY_LENGTH);
@@ -3099,13 +3133,27 @@ export async function applyRemediationFile(
   });
   if (remediationVerification) {
     session.latestResult.executionTrace?.controlModelDecisions.push({
+      stage: "remediation_verification_hints",
+      selectedWorkflow: session.latestResult.workflowProfile.name,
+      summary: remediationVerification.verificationHintSummary ?? remediationVerification.summary,
+      rationale: uniqueStrings([
+        remediationVerification.selectionReason,
+        ...(remediationVerification.selectedVerificationHints?.rationale ?? [])
+      ])
+    });
+    session.latestResult.executionTrace?.controlModelDecisions.push({
       stage: "remediation_reverification",
       selectedWorkflow: session.latestResult.workflowProfile.name,
       summary: remediationVerification.summary,
-      rationale: [remediationVerification.evidenceSummary ?? remediationVerification.summary]
+      rationale: uniqueStrings([
+        remediationVerification.verificationHintSummary,
+        remediationVerification.selectionReason,
+        remediationVerification.evidenceSummary ?? remediationVerification.summary
+      ])
     });
   }
   if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.remediationVerificationHintSummary = remediationVerification?.verificationHintSummary ?? null;
     session.latestResult.contextTrace.remediationVerificationSummary = remediationVerification?.summary ?? null;
   }
   recordTimelineEvent(session, {
@@ -3134,6 +3182,7 @@ export async function applyRemediationFile(
     traceIds: [traceId],
     remediationSummary: remediation?.summary,
     rePreviewSummary: session.latestResult.rePreviewResult?.summary,
+    remediationVerificationHintSummary: remediationVerification?.verificationHintSummary,
     remediationVerificationSummary: remediationVerification?.summary,
     blockedReason: applyOutcome.status !== "applied"
       ? applyOutcome.reason

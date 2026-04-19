@@ -32,6 +32,7 @@ export interface ControlModelDecisionTrace {
     | "repreview_generation"
     | "remediation_reapproval"
     | "remediation_second_apply"
+    | "remediation_verification_hints"
     | "remediation_reverification";
   summary: string;
   rationale: string[];
@@ -64,5 +65,6 @@ export interface ContextTrace {
   targetedRefinement: TargetedRefinementInputBundle | null;
   remediationSummary?: string | null;
   rePreviewSummary?: string | null;
+  remediationVerificationHintSummary?: string | null;
   remediationVerificationSummary?: string | null;
 }

@@ -326,11 +326,30 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
       applyOutcome: null,
       verification: {
         filePath: "/repo/b.ts",
+        selectedMode: "terminal" as const,
         modesUsed: ["terminal"] as Array<"terminal" | "browser">,
         attempted: true,
         status: "pass" as const,
         summary: "Focused re-verification passed for b.ts.",
         evidenceSummary: "Verification passed.",
+        selectedVerificationHints: {
+          filePath: "/repo/b.ts",
+          fileLanguage: "typescript",
+          workspaceScope: "apps/agent-server",
+          suggestedModes: ["terminal"] as Array<"terminal" | "browser">,
+          uiVerificationPreference: "terminal_preferred" as const,
+          likelyTestCommand: null,
+          likelyLintCommand: "npm --prefix '/repo/apps/agent-server' run lint",
+          likelyTypecheckCommand: "npm --prefix '/repo/apps/agent-server' run typecheck",
+          selectedTerminalCommand: "npm --prefix '/repo/apps/agent-server' run typecheck",
+          relatedFiles: ["apps/agent-server/src/routes/sessions.ts"],
+          confidence: 0.8,
+          summary: "Terminal verification is preferred for b.ts.",
+          rationale: ["language=typescript", "workspace=apps/agent-server"],
+          source: "patch-remediation-verification-hints-v1" as const
+        },
+        verificationHintSummary: "Terminal verification is preferred for b.ts.",
+        selectionReason: "Chose terminal verification because b.ts maps to apps/agent-server and exposes a bounded verification script.",
         resolved: true,
         terminalCommand: "pnpm test -- /repo/b.ts",
         terminalTraceId: "trace-remediation-verify",
@@ -520,6 +539,8 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
   assert.equal(mapped.remediationFiles?.[0]?.followUp.approval.status, "approved");
   assert.equal(mapped.remediationFiles?.[0]?.followUp.secondApplyAllowed, true);
   assert.equal(mapped.remediationFiles?.[0]?.followUp.verification?.status, "pass");
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.verification?.selectedVerificationHints?.workspaceScope, "apps/agent-server");
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.verification?.verificationHintSummary, "Terminal verification is preferred for b.ts.");
   assert.equal(mapped.remediationFiles?.[0]?.followUp.resolved, true);
   assert.equal(mapped.latest?.patchPreview?.filePatches?.length, 2);
   assert.equal(mapped.latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");

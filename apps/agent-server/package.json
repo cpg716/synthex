@@ -25,6 +25,7 @@
     "@synthex/memory": "workspace:*",
     "@synthex/control-model": "workspace:*",
     "@synthex/language-intelligence": "workspace:*",
+    "@synthex/repo-index": "workspace:*",
     "@synthex/tool-governor": "workspace:*"
   }
 }

@@ -251,6 +251,7 @@ export default function App() {
                       <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
                       <p><strong>Remediation:</strong> {attempt.remediationSummary ?? "none"}</p>
                       <p><strong>Re-preview:</strong> {attempt.rePreviewSummary ?? "none"}</p>
+                      <p><strong>Verification Hints:</strong> {attempt.remediationVerificationHintSummary ?? "none"}</p>
                       <p><strong>Remediation Verification:</strong> {attempt.remediationVerificationSummary ?? "none"}</p>
                       {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
                       <p><strong>Started:</strong> {attempt.startedAt}</p>
@@ -442,8 +443,26 @@ export default function App() {
                         <div>
                           <p><strong>Focused Re-Verification:</strong> {item.followUp.verification.summary}</p>
                           <p><strong>Status:</strong> {item.followUp.verification.status}</p>
+                          <p><strong>Selected Mode:</strong> {item.followUp.verification.selectedMode}</p>
                           <p><strong>Modes:</strong> {item.followUp.verification.modesUsed.join(", ") || "none"}</p>
                           <p><strong>Resolved:</strong> {item.followUp.verification.resolved ? "yes" : "no"}</p>
+                          <p><strong>Verification Hint Summary:</strong> {item.followUp.verification.verificationHintSummary ?? "none"}</p>
+                          <p><strong>Selection Reason:</strong> {item.followUp.verification.selectionReason ?? "none"}</p>
+                          {item.followUp.verification.selectedVerificationHints && (
+                            <div>
+                              <p><strong>Selected Verification Hints</strong></p>
+                              <p><strong>Workspace Scope:</strong> {item.followUp.verification.selectedVerificationHints.workspaceScope ?? "none"}</p>
+                              <p><strong>Language:</strong> {item.followUp.verification.selectedVerificationHints.fileLanguage}</p>
+                              <p><strong>Suggested Modes:</strong> {item.followUp.verification.selectedVerificationHints.suggestedModes.join(", ") || "none"}</p>
+                              <p><strong>UI Preference:</strong> {item.followUp.verification.selectedVerificationHints.uiVerificationPreference}</p>
+                              <p><strong>Selected Terminal Command:</strong> {item.followUp.verification.selectedVerificationHints.selectedTerminalCommand ?? "none"}</p>
+                              <p><strong>Typecheck Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyTypecheckCommand ?? "none"}</p>
+                              <p><strong>Lint Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyLintCommand ?? "none"}</p>
+                              <p><strong>Test Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyTestCommand ?? "none"}</p>
+                              <p><strong>Related Files:</strong> {item.followUp.verification.selectedVerificationHints.relatedFiles.join(", ") || "none"}</p>
+                              <p><strong>Confidence:</strong> {item.followUp.verification.selectedVerificationHints.confidence}</p>
+                            </div>
+                          )}
                           {item.followUp.verification.evidenceSummary && (
                             <p><strong>Verification Evidence:</strong> {item.followUp.verification.evidenceSummary}</p>
                           )}

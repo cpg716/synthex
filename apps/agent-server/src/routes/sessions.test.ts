@@ -484,10 +484,14 @@ test("session remediation endpoints support file-scoped reapproval and apply", a
     const applyBody = apply.json() as any;
     assert.equal(applyBody.applyOutcome?.status, "applied");
     assert.ok(applyBody.remediationVerification);
+    assert.ok(applyBody.selectedVerificationHints);
+    assert.ok(typeof applyBody.verificationHintSummary === "string");
+    assert.ok(typeof applyBody.verificationSelectionReason === "string");
     assert.deepEqual(applyBody.remediation?.unresolvedFiles, []);
     assert.equal(applyBody.remediationFiles[0]?.followUp?.approval?.status, "applied");
     assert.equal(applyBody.remediationFiles[0]?.followUp?.applyOutcome?.status, "applied");
     assert.ok(applyBody.remediationFiles[0]?.followUp?.verification?.status);
+    assert.ok(applyBody.remediationFiles[0]?.followUp?.verification?.selectedVerificationHints);
     assert.equal(applyBody.remediationFiles[0]?.followUp?.resolved, true);
     assert.equal((await fs.readFile(entryFile, "utf8")).includes("const z = 2;"), true);
     assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 2;\n");

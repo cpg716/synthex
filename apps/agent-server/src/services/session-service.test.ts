@@ -425,9 +425,92 @@ test("requestRemediationApproval and applyRemediationFile complete a single unre
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.approval.status, "applied");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.applyOutcome?.status, "applied");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "not_available");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedVerificationHints?.suggestedModes.length, 0);
+  assert.match(latest?.remediation?.remediationFiles[0]?.followUp.verification?.verificationHintSummary ?? "", /No strong file-scoped verification hint/i);
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, true);
   assert.equal(getSessionTimeline(session.id).some((event) => event.type === "remediation_apply_started"), true);
   assert.equal(getSessionAttempts(session.id).some((attempt) => attempt.trigger === "remediation_reapproval"), true);
+});
+
+test("file-scoped remediation verification can choose a terminal command from workspace hints", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-verify-hint-terminal-"));
+  const workspacePath = path.join(repoPath, "apps", "worker");
+  const entryFile = path.join(workspacePath, "src", "entry.ts");
+  const helperFile = path.join(workspacePath, "src", "helper.ts");
+  await fs.mkdir(path.join(workspacePath, "src"), { recursive: true });
+  await fs.mkdir(path.join(workspacePath, "scripts"), { recursive: true });
+  await fs.writeFile(path.join(workspacePath, "package.json"), JSON.stringify({
+    name: "@demo/worker",
+    scripts: {
+      typecheck: "node ./scripts/typecheck.js"
+    }
+  }, null, 2));
+  await fs.writeFile(path.join(workspacePath, "scripts", "typecheck.js"), "console.log('hint-typecheck:' + process.cwd());\n", "utf8");
+  await fs.writeFile(entryFile, "export const entry = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "export const entry = 1;\n",
+        afterSnippet: "export const entry = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-verify-hint-terminal"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-remediation-verify-hint-terminal-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  await decideApproval(session.id, remediationApproval.id, "approve");
+
+  await applyRemediationFile(session.id, { filePath: helperFile });
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "pass");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedMode, "terminal");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed[0], "terminal");
+  assert.match(latest?.remediation?.remediationFiles[0]?.followUp.verification?.terminalCommand ?? "", /npm --prefix .*apps\/worker.* run typecheck/);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedVerificationHints?.workspaceScope, "apps/worker");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedVerificationHints?.uiVerificationPreference, "terminal_preferred");
 });
 
 test("file-scoped remediation verification passes with a placeholder-based terminal command", async () => {
@@ -496,6 +579,7 @@ test("file-scoped remediation verification passes with a placeholder-based termi
   const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "pass");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.attempted, true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedMode, "terminal");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed[0], "terminal");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.resolved, true);
   assert.equal(getSessionAttempts(session.id).some((attempt) => attempt.remediationVerificationSummary?.includes("Focused re-verification passed")), true);
@@ -568,6 +652,92 @@ test("file-scoped remediation verification fails when the focused check fails", 
   assert.equal(latest?.remediation?.unresolvedFiles.includes(helperFile), true);
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "fail");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, false);
+});
+
+test("file-scoped remediation verification can choose browser verification from UI hints", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-verify-hint-browser-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "client", "src", "components", "helper.tsx");
+  await fs.mkdir(path.dirname(helperFile), { recursive: true });
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "import React from 'react';\nexport function Helper() { return <div>ok</div>; }\n", "utf8");
+
+  const server = await import("node:http").then(({ createServer }) => createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<html><head><title>helper ok</title></head><body><h1>helper ready</h1></body></html>");
+  }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const url = typeof address === "object" && address ? `http://127.0.0.1:${address.port}` : "http://127.0.0.1:3000";
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "ui task",
+    entryFile,
+    browserVerification: {
+      url
+    }
+  });
+
+  try {
+    recordPlanResult(session.id, {
+      classification,
+      controlModel: controlModelSummary(),
+      promptShape: controlModelSummary().promptShape,
+      plan,
+      patchPreview: multiPatch([
+        {
+          filePath: entryFile,
+          beforeSnippet: "const x = 1;\n",
+          afterSnippet: "const x = 2;\n",
+          rationale: "Update entry value.",
+          confidence: 0.8
+        },
+        {
+          filePath: helperFile,
+          beforeSnippet: "import React from 'react';\nexport function Helper() { return <div>ok</div>; }\n",
+          afterSnippet: "import React from 'react';\nexport function Helper() { return <div>better</div>; }\n",
+          rationale: "Update helper component.",
+          confidence: 0.8
+        }
+      ]),
+      executionTrace: executionTrace(entryFile, "trace-remediation-verify-hint-browser"),
+      contextTrace: contextTrace(entryFile),
+      toolGovernorAudit: []
+    });
+
+    await fs.writeFile(helperFile, "import React from 'react';\nexport function Helper() { return <div>drifted</div>; }\n", "utf8");
+    await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+    await resumeSession(session.id);
+    recordRePreviewResult(session.id, {
+      rePreviewResult: {
+        targetFilePaths: [helperFile],
+        patchPreview: multiPatch([{
+          filePath: helperFile,
+          beforeSnippet: "import React from 'react';\nexport function Helper() { return <div>drifted</div>; }\n",
+          afterSnippet: "import React from 'react';\nexport function Helper() { return <div>better</div>; }\n",
+          rationale: "Retry helper component only.",
+          confidence: 0.82
+        }], "Prepared 1 focused file patch."),
+        summary: "Focused re-preview generated for helper.tsx.",
+        traceId: "trace-remediation-verify-hint-browser-focused",
+        source: "patch-repreview-v1"
+      }
+    });
+    const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+    await decideApproval(session.id, remediationApproval.id, "approve");
+
+    await applyRemediationFile(session.id, { filePath: helperFile });
+
+    const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+    assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "pass");
+    assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedMode, "browser");
+    assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed[0], "browser");
+    assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.browserUrl, url);
+    assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedVerificationHints?.uiVerificationPreference, "browser_preferred");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("file-scoped remediation verification can remain partial without widening scope", async () => {
@@ -656,10 +826,11 @@ test("file-scoped remediation verification can remain partial without widening s
   }
 
   const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
-  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "partial");
-  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed.includes("terminal"), true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "blocked");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.selectedMode, "browser");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed.length, 0);
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, false);
-  const remediationAttempts = getSessionAttempts(session.id).filter((attempt) => attempt.remediationVerificationSummary?.includes("partially completed"));
+  const remediationAttempts = getSessionAttempts(session.id).filter((attempt) => attempt.remediationVerificationSummary?.includes("blocked"));
   assert.equal(remediationAttempts.length, 1);
 });
 

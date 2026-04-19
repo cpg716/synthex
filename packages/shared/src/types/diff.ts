@@ -123,17 +123,38 @@ export interface PatchRemediationApplyOutcome {
 
 export interface PatchRemediationVerification {
   filePath: string;
+  selectedMode: "terminal" | "browser" | "not_available";
   modesUsed: Array<"terminal" | "browser">;
   attempted: boolean;
   status: "pass" | "fail" | "partial" | "blocked" | "not_available";
   summary: string;
   evidenceSummary?: string;
+  selectedVerificationHints: PatchRemediationVerificationHints | null;
+  verificationHintSummary?: string;
+  selectionReason?: string;
   resolved: boolean;
   terminalCommand?: string;
   terminalTraceId?: string | null;
   browserUrl?: string | null;
   browserTraceId?: string | null;
   source: "patch-remediation-verification-v1";
+}
+
+export interface PatchRemediationVerificationHints {
+  filePath: string;
+  fileLanguage: string;
+  workspaceScope: string | null;
+  suggestedModes: Array<"terminal" | "browser">;
+  uiVerificationPreference: "browser_preferred" | "terminal_preferred" | "not_suggested";
+  likelyTestCommand: string | null;
+  likelyLintCommand: string | null;
+  likelyTypecheckCommand: string | null;
+  selectedTerminalCommand: string | null;
+  relatedFiles: string[];
+  confidence: number;
+  summary: string;
+  rationale: string[];
+  source: "patch-remediation-verification-hints-v1";
 }
 
 export interface PatchRemediationFollowUp {

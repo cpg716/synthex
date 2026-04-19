@@ -442,12 +442,16 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     try {
       const applied = await applyRemediationFile(params.sessionId, { filePath: body.filePath });
       const latestResult = flattenLatestResult(applied.session.latestResult);
+      const remediationVerification = applied.session.latestResult?.remediation?.remediationFiles.find((item) => item.filePath === body.filePath)?.followUp.verification ?? null;
       return reply.send({
         sessionId: applied.session.id,
         status: applied.session.status,
         message: applied.applyOutcome.summary,
         applyOutcome: applied.applyOutcome,
-        remediationVerification: applied.session.latestResult?.remediation?.remediationFiles.find((item) => item.filePath === body.filePath)?.followUp.verification ?? null,
+        remediationVerification,
+        selectedVerificationHints: remediationVerification?.selectedVerificationHints ?? null,
+        verificationHintSummary: remediationVerification?.verificationHintSummary ?? null,
+        verificationSelectionReason: remediationVerification?.selectionReason ?? null,
         remediation: applied.session.latestResult?.remediation ?? null,
         remediationSummary: applied.session.latestResult?.remediation?.summary ?? null,
         remediationFiles: applied.session.latestResult?.remediation?.remediationFiles ?? [],
