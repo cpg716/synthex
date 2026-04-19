@@ -11,14 +11,14 @@ import path from "node:path";
 import type {
   BrowserVerificationInput,
   BrowserVerificationResult,
-  ControlModelTaskClassification,
   ContextTrace,
+  ControlModelTaskClassification,
   ExecutionTrace,
   PatchPreview,
   TaskPlan,
   ToolGovernorDecisionTrace,
-  VerificationPolicyDecision,
   UnifiedVerificationResult,
+  VerificationPolicyDecision,
   VerificationResult,
   WorkflowKind,
   WorkflowProfile
@@ -35,6 +35,37 @@ import { buildUnifiedVerificationResult } from "./verification-policy.js";
 export type SessionStatus = "active" | "awaiting_approval" | "ready_to_resume" | "applied" | "denied" | "failed";
 export type ApprovalDecision = "approve" | "deny" | "cancel";
 export type ApprovalStatus = "pending" | "approved" | "denied" | "cancelled" | "applied";
+export type SessionEventType =
+  | "session_created"
+  | "task_planned"
+  | "patch_preview_generated"
+  | "approval_requested"
+  | "approval_decided"
+  | "session_resumed"
+  | "patch_applied"
+  | "terminal_verification_run"
+  | "browser_verification_run"
+  | "verification_result_aggregated"
+  | "recovery_loaded"
+  | "runtime_error";
+export type SessionAttemptStatus =
+  | "planned"
+  | "awaiting_approval"
+  | "ready_to_resume"
+  | "preview_only"
+  | "applied"
+  | "blocked"
+  | "failed";
+
+const MAX_TIMELINE_EVENTS = 120;
+const MAX_ATTEMPTS = 20;
+const RECENT_TIMELINE_EVENTS = 20;
+const RECENT_ATTEMPTS = 8;
+const MAX_SUMMARY_LENGTH = 220;
+const MAX_PAYLOAD_STRING_LENGTH = 140;
+const MAX_PAYLOAD_KEYS = 8;
+const MAX_REASON_LENGTH = 160;
+const SESSION_STORE_VERSION = 2;
 
 export interface PendingApproval {
   id: string;
@@ -46,6 +77,43 @@ export interface PendingApproval {
   patchPreview: PatchPreview;
   createdAt: string;
   decidedAt?: string;
+}
+
+export interface SessionTimelineEvent {
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  type: SessionEventType;
+  summary: string;
+  payload: Record<string, string | number | boolean | null>;
+  traceIds: string[];
+  attemptNumber?: number;
+  source: "session-history-v1";
+}
+
+export interface SessionAttemptRecord {
+  id: string;
+  sessionId: string;
+  attemptNumber: number;
+  trigger: string;
+  reason: string;
+  status: SessionAttemptStatus;
+  outcome: string;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  eventIds: string[];
+  traceIds: string[];
+}
+
+export interface SessionRecentHistory {
+  timeline: SessionTimelineEvent[];
+  attempts: SessionAttemptRecord[];
+}
+
+export interface SessionHistorySnapshot extends SessionRecentHistory {
+  sessionId: string;
+  sessionStatus: SessionStatus;
 }
 
 export interface SessionResultSnapshot {
@@ -61,6 +129,7 @@ export interface SessionResultSnapshot {
   executionTrace: ExecutionTrace | null;
   contextTrace: ContextTrace | null;
   toolGovernorAudit: unknown[];
+  recentHistory: SessionRecentHistory;
 }
 
 export interface TaskSessionRecord {
@@ -76,6 +145,8 @@ export interface TaskSessionRecord {
   updatedAt: string;
   pendingApprovals: PendingApproval[];
   latestResult: SessionResultSnapshot | null;
+  timeline: SessionTimelineEvent[];
+  attempts: SessionAttemptRecord[];
   governor: ToolGovernor;
 }
 
@@ -139,6 +210,46 @@ const pendingApprovalSchema = z.object({
   patchPreview: patchPreviewSchema,
   createdAt: z.string(),
   decidedAt: z.string().optional()
+});
+
+const sessionTimelineEventSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  timestamp: z.string(),
+  type: z.enum([
+    "session_created",
+    "task_planned",
+    "patch_preview_generated",
+    "approval_requested",
+    "approval_decided",
+    "session_resumed",
+    "patch_applied",
+    "terminal_verification_run",
+    "browser_verification_run",
+    "verification_result_aggregated",
+    "recovery_loaded",
+    "runtime_error"
+  ]),
+  summary: z.string(),
+  payload: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  traceIds: z.array(z.string()),
+  attemptNumber: z.number().int().positive().optional(),
+  source: z.literal("session-history-v1")
+});
+
+const sessionAttemptRecordSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  attemptNumber: z.number().int().positive(),
+  trigger: z.string(),
+  reason: z.string(),
+  status: z.enum(["planned", "awaiting_approval", "ready_to_resume", "preview_only", "applied", "blocked", "failed"]),
+  outcome: z.string(),
+  startedAt: z.string(),
+  updatedAt: z.string(),
+  completedAt: z.string().optional(),
+  eventIds: z.array(z.string()),
+  traceIds: z.array(z.string())
 });
 
 const sessionResultSnapshotSchema = z.object({
@@ -210,7 +321,11 @@ const sessionResultSnapshotSchema = z.object({
   }).optional(),
   executionTrace: z.unknown().nullable(),
   contextTrace: z.unknown().nullable(),
-  toolGovernorAudit: z.array(z.unknown())
+  toolGovernorAudit: z.array(z.unknown()),
+  recentHistory: z.object({
+    timeline: z.array(sessionTimelineEventSchema).optional().default([]),
+    attempts: z.array(sessionAttemptRecordSchema).optional().default([])
+  }).optional()
 });
 
 const persistedSessionSchema = z.object({
@@ -229,11 +344,13 @@ const persistedSessionSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   pendingApprovals: z.array(pendingApprovalSchema),
-  latestResult: sessionResultSnapshotSchema.nullable()
+  latestResult: sessionResultSnapshotSchema.nullable(),
+  timeline: z.array(sessionTimelineEventSchema).catch([]),
+  attempts: z.array(sessionAttemptRecordSchema).catch([])
 });
 
 const persistedStoreSchema = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   savedAt: z.string(),
   sessions: z.array(persistedSessionSchema)
 });
@@ -271,6 +388,249 @@ function createApprovalId(): string {
   return `approval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function createEventId(): string {
+  return `evt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function createAttemptId(): string {
+  return `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function truncateText(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+function compactPath(filePath: string): string {
+  return path.basename(filePath) || filePath;
+}
+
+function uniqueStrings(values: Array<string | undefined | null>): string[] {
+  return Array.from(
+    new Set(
+      values
+        .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+        .map((value) => value.trim())
+    )
+  );
+}
+
+function compactPayload(payload: Record<string, unknown> | undefined): Record<string, string | number | boolean | null> {
+  if (!payload) {
+    return {};
+  }
+
+  const entries = Object.entries(payload)
+    .filter(([, value]) => value !== undefined)
+    .slice(0, MAX_PAYLOAD_KEYS)
+    .map(([key, value]) => {
+      if (value === null || typeof value === "number" || typeof value === "boolean") {
+        return [key, value] as const;
+      }
+
+      if (Array.isArray(value)) {
+        return [key, truncateText(value.filter(Boolean).join(", "), MAX_PAYLOAD_STRING_LENGTH)] as const;
+      }
+
+      if (typeof value === "object") {
+        return [key, truncateText(JSON.stringify(value), MAX_PAYLOAD_STRING_LENGTH)] as const;
+      }
+
+      return [key, truncateText(String(value), MAX_PAYLOAD_STRING_LENGTH)] as const;
+    });
+
+  return Object.fromEntries(entries);
+}
+
+function getRecentHistory(session: TaskSessionRecord): SessionRecentHistory {
+  return {
+    timeline: session.timeline.slice(-RECENT_TIMELINE_EVENTS),
+    attempts: session.attempts.slice(-RECENT_ATTEMPTS)
+  };
+}
+
+function syncLatestResultRecentHistory(session: TaskSessionRecord): void {
+  if (!session.latestResult) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    recentHistory: getRecentHistory(session)
+  };
+}
+
+function pushBounded<T>(items: T[], next: T, maxItems: number): void {
+  items.push(next);
+  if (items.length > maxItems) {
+    items.splice(0, items.length - maxItems);
+  }
+}
+
+function getAttempt(session: TaskSessionRecord, attemptNumber: number | undefined): SessionAttemptRecord | null {
+  if (!attemptNumber) {
+    return null;
+  }
+  return session.attempts.find((attempt) => attempt.attemptNumber === attemptNumber) ?? null;
+}
+
+function findAttemptByTraceId(session: TaskSessionRecord, traceId: string): SessionAttemptRecord | null {
+  return session.attempts.find((attempt) => attempt.traceIds.includes(traceId)) ?? null;
+}
+
+function createAttempt(session: TaskSessionRecord, input: {
+  trigger: string;
+  reason: string;
+  traceIds?: string[];
+}): SessionAttemptRecord {
+  const attemptNumber = (session.attempts.at(-1)?.attemptNumber ?? 0) + 1;
+  const timestamp = nowIso();
+  const attempt: SessionAttemptRecord = {
+    id: createAttemptId(),
+    sessionId: session.id,
+    attemptNumber,
+    trigger: truncateText(input.trigger, 48),
+    reason: truncateText(input.reason, MAX_REASON_LENGTH),
+    status: "planned",
+    outcome: "Attempt started.",
+    startedAt: timestamp,
+    updatedAt: timestamp,
+    eventIds: [],
+    traceIds: uniqueStrings(input.traceIds ?? [])
+  };
+  pushBounded(session.attempts, attempt, MAX_ATTEMPTS);
+  return attempt;
+}
+
+function updateAttempt(
+  session: TaskSessionRecord,
+  attemptNumber: number | undefined,
+  patch: Partial<Pick<SessionAttemptRecord, "status" | "outcome" | "completedAt">> & { traceIds?: string[] }
+): void {
+  const attempt = getAttempt(session, attemptNumber);
+  if (!attempt) {
+    return;
+  }
+
+  if (patch.status) {
+    attempt.status = patch.status;
+  }
+  if (patch.outcome) {
+    attempt.outcome = truncateText(patch.outcome, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.traceIds?.length) {
+    attempt.traceIds = uniqueStrings([...attempt.traceIds, ...patch.traceIds]);
+  }
+  attempt.updatedAt = nowIso();
+  if (patch.completedAt) {
+    attempt.completedAt = patch.completedAt;
+  }
+}
+
+function recordTimelineEvent(
+  session: TaskSessionRecord,
+  input: {
+    type: SessionEventType;
+    summary: string;
+    payload?: Record<string, unknown>;
+    traceIds?: string[];
+    attemptNumber?: number;
+    timestamp?: string;
+  }
+): SessionTimelineEvent {
+  const event: SessionTimelineEvent = {
+    id: createEventId(),
+    sessionId: session.id,
+    timestamp: input.timestamp ?? nowIso(),
+    type: input.type,
+    summary: truncateText(input.summary, MAX_SUMMARY_LENGTH),
+    payload: compactPayload(input.payload),
+    traceIds: uniqueStrings(input.traceIds ?? []),
+    attemptNumber: input.attemptNumber,
+    source: "session-history-v1"
+  };
+
+  pushBounded(session.timeline, event, MAX_TIMELINE_EVENTS);
+  const attempt = getAttempt(session, input.attemptNumber);
+  if (attempt) {
+    attempt.eventIds = uniqueStrings([...attempt.eventIds, event.id]);
+    attempt.traceIds = uniqueStrings([...attempt.traceIds, ...event.traceIds]);
+    attempt.updatedAt = event.timestamp;
+  }
+  syncLatestResultRecentHistory(session);
+  return event;
+}
+
+function buildRuntimeErrorResponse(
+  session: TaskSessionRecord,
+  input: {
+    message: string;
+    reason: string;
+    approval?: PendingApproval;
+    attemptNumber?: number;
+    traceIds?: string[];
+    verificationPolicy?: VerificationPolicyDecision;
+  }
+): {
+  session: TaskSessionRecord;
+  applied: boolean;
+  message: string;
+  verificationResult: VerificationResult | null;
+  browserVerificationResult: BrowserVerificationResult | null;
+  unifiedVerification: UnifiedVerificationResult;
+} {
+  const timestamp = nowIso();
+  session.status = "failed";
+  if (input.approval && input.approval.status === "approved") {
+    input.approval.status = "cancelled";
+    input.approval.decidedAt = timestamp;
+  }
+  updateAttempt(session, input.attemptNumber, {
+    status: "failed",
+    outcome: input.reason,
+    completedAt: timestamp,
+    traceIds: input.traceIds
+  });
+  recordTimelineEvent(session, {
+    type: "runtime_error",
+    summary: input.reason,
+    payload: {
+      status: session.status
+    },
+    traceIds: input.traceIds,
+    attemptNumber: input.attemptNumber,
+    timestamp
+  });
+  session.updatedAt = timestamp;
+  syncLatestResultRecentHistory(session);
+  persistSessions("runtime-error");
+  const unifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+    policyDecision: input.verificationPolicy ?? session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
+      profile: resolveWorkflowProfile({
+        classification: session.latestResult?.classification ?? {
+          workflow: session.selectedWorkflowProfile ?? "investigation",
+          confidence: 0.5,
+          rationale: "Fallback classification."
+        }
+      }),
+      task: session.task,
+      verificationCommand: session.defaultVerificationCommand,
+      browserVerification: session.defaultBrowserVerification
+    }),
+    terminalVerification: session.latestResult?.verificationResult ?? null,
+    browserVerification: session.latestResult?.browserVerificationResult ?? null
+  });
+  return {
+    session,
+    applied: false,
+    message: input.message,
+    verificationResult: null,
+    browserVerificationResult: null,
+    unifiedVerification
+  };
+}
+
 function snapshotSession(session: TaskSessionRecord): PersistedTaskSessionRecord {
   return {
     id: session.id,
@@ -284,7 +644,9 @@ function snapshotSession(session: TaskSessionRecord): PersistedTaskSessionRecord
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     pendingApprovals: session.pendingApprovals,
-    latestResult: session.latestResult
+    latestResult: session.latestResult,
+    timeline: session.timeline,
+    attempts: session.attempts
   };
 }
 
@@ -314,7 +676,7 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
     browserVerification: (input.latestResult?.browserVerificationResult ?? null) as BrowserVerificationResult | null
   });
 
-  return {
+  const session: TaskSessionRecord = {
     id: input.id,
     repoPath: input.repoPath,
     task: input.task,
@@ -332,11 +694,20 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
           classification,
           workflowProfile: recoveredProfile,
           verificationPolicy: recoveredPolicy,
-          unifiedVerification: recoveredUnified
+          unifiedVerification: recoveredUnified,
+          recentHistory: {
+            timeline: input.latestResult.recentHistory?.timeline ?? input.timeline.slice(-RECENT_TIMELINE_EVENTS),
+            attempts: input.latestResult.recentHistory?.attempts ?? input.attempts.slice(-RECENT_ATTEMPTS)
+          }
         } as SessionResultSnapshot
       : null,
+    timeline: input.timeline,
+    attempts: input.attempts,
     governor
   };
+
+  syncLatestResultRecentHistory(session);
+  return session;
 }
 
 function persistSessions(reason: string): void {
@@ -345,7 +716,7 @@ function persistSessions(reason: string): void {
   }
 
   const payload: PersistedStore = {
-    version: 1,
+    version: SESSION_STORE_VERSION,
     savedAt: nowIso(),
     sessions: Array.from(sessions.values()).map(snapshotSession)
   };
@@ -391,11 +762,29 @@ export function initializeSessionStore(options: { storagePath?: string } = {}): 
     const decoded = JSON.parse(raw) as unknown;
     const parsed = persistedStoreSchema.parse(decoded);
     for (const record of parsed.sessions) {
-      sessions.set(record.id, restoreSession(record));
+      const session = restoreSession(record);
+      sessions.set(record.id, session);
     }
     storeInitialized = true;
+    for (const session of sessions.values()) {
+      recordTimelineEvent(session, {
+        type: "recovery_loaded",
+        summary: `Recovered session ${session.id} from durable store.`,
+        payload: {
+          status: session.status,
+          attempts: session.attempts.length,
+          events: session.timeline.length,
+          storagePath: sessionStorePath
+        }
+      });
+      session.updatedAt = nowIso();
+      syncLatestResultRecentHistory(session);
+    }
     storeDiagnostics.loadedSessions = sessions.size;
     console.info("[session-store] recovered sessions", { path: sessionStorePath, sessions: sessions.size });
+    if (sessions.size > 0) {
+      persistSessions("recovery-loaded");
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown store load error";
     storeDiagnostics.loadErrors.push(message);
@@ -453,11 +842,13 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
       existing.defaultVerificationCommand = input.verificationCommand;
       existing.defaultBrowserVerification = input.browserVerification;
       existing.updatedAt = nowIso();
+      syncLatestResultRecentHistory(existing);
       persistSessions("continue-session");
       return existing;
     }
   }
 
+  const timestamp = nowIso();
   const id = input.sessionId ?? createSessionId();
   const session: TaskSessionRecord = {
     id,
@@ -468,13 +859,25 @@ export function createOrContinueSession(input: PlanSessionInput): TaskSessionRec
     defaultVerificationCommand: input.verificationCommand,
     defaultBrowserVerification: input.browserVerification,
     status: "active",
-    createdAt: nowIso(),
-    updatedAt: nowIso(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
     pendingApprovals: [],
     latestResult: null,
+    timeline: [],
+    attempts: [],
     governor: new ToolGovernor()
   };
   sessions.set(id, session);
+  recordTimelineEvent(session, {
+    type: "session_created",
+    summary: `Created session for ${truncateText(input.task, 80)}.`,
+    payload: {
+      repoPath: input.repoPath,
+      workflowProfile: input.workflowProfile ?? null,
+      entryFile: input.entryFile ?? null
+    },
+    timestamp
+  });
   persistSessions("create-session");
   return session;
 }
@@ -501,11 +904,36 @@ export function getLatestSessionForRepoPath(repoPath: string): TaskSessionRecord
   return matches[0] ?? null;
 }
 
+export function getSessionTimeline(sessionId: string): SessionTimelineEvent[] {
+  ensureSessionStoreInitialized();
+  return [...(sessions.get(sessionId)?.timeline ?? [])];
+}
+
+export function getSessionAttempts(sessionId: string): SessionAttemptRecord[] {
+  ensureSessionStoreInitialized();
+  return [...(sessions.get(sessionId)?.attempts ?? [])];
+}
+
+export function getSessionHistory(sessionId: string): SessionHistorySnapshot | null {
+  ensureSessionStoreInitialized();
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return null;
+  }
+  return {
+    sessionId: session.id,
+    sessionStatus: session.status,
+    timeline: [...session.timeline],
+    attempts: [...session.attempts]
+  };
+}
+
 export function getLatestSessionResultSnapshot(sessionId: string): {
   sessionId: string;
   status: SessionStatus;
   latestResult: SessionResultSnapshot | null;
   pendingApprovals: PendingApproval[];
+  recentHistory: SessionRecentHistory;
 } | null {
   ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
@@ -517,7 +945,8 @@ export function getLatestSessionResultSnapshot(sessionId: string): {
     sessionId: session.id,
     status: session.status,
     latestResult: session.latestResult,
-    pendingApprovals: listPendingApprovals(session.id)
+    pendingApprovals: listPendingApprovals(session.id),
+    recentHistory: getRecentHistory(session)
   };
 }
 
@@ -575,6 +1004,18 @@ export function recordPlanResult(
     browserVerification: input.browserVerificationResult ?? null
   });
 
+  const attempt = createAttempt(session, {
+    trigger: session.attempts.length > 0 ? "retry_plan" : "initial_plan",
+    reason: session.attempts.length > 0
+      ? `Retry planned for ${workflowProfile.name} workflow.`
+      : `Initial plan generated for ${workflowProfile.name} workflow.`,
+    traceIds: uniqueStrings([
+      input.executionTrace?.traceId ?? null,
+      input.verificationResult?.trace.traceId ?? null,
+      input.browserVerificationResult?.trace.traceId ?? null
+    ])
+  });
+
   session.latestResult = {
     classification: input.classification,
     workflowProfile,
@@ -587,8 +1028,35 @@ export function recordPlanResult(
     unifiedVerification: initialUnifiedVerification,
     executionTrace: input.executionTrace,
     contextTrace: input.contextTrace,
-    toolGovernorAudit: input.toolGovernorAudit
+    toolGovernorAudit: input.toolGovernorAudit,
+    recentHistory: getRecentHistory(session)
   };
+
+  recordTimelineEvent(session, {
+    type: "task_planned",
+    summary: `Attempt ${attempt.attemptNumber} planned: ${input.plan.summary || "Plan recorded."}`,
+    payload: {
+      workflow: workflowProfile.name,
+      steps: input.plan.steps.length,
+      candidateFiles: input.plan.candidateFiles.length
+    },
+    traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
+    attemptNumber: attempt.attemptNumber
+  });
+
+  if (input.patchPreview) {
+    recordTimelineEvent(session, {
+      type: "patch_preview_generated",
+      summary: `Patch preview prepared for ${compactPath(input.patchPreview.filePath)}.`,
+      payload: {
+        filePath: input.patchPreview.filePath,
+        confidence: input.patchPreview.confidence,
+        lineDelta: input.patchPreview.diffMetadata?.lineDelta ?? null
+      },
+      traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
+      attemptNumber: attempt.attemptNumber
+    });
+  }
 
   let createdApproval: PendingApproval | null = null;
   if (input.patchPreview) {
@@ -617,11 +1085,19 @@ export function recordPlanResult(
                 ...session.latestResult.unifiedVerification.reasons,
                 `Preview-only workflow (${workflowProfile.name}) skipped apply and post-apply verification.`
               ],
-              summary: `${session.latestResult.unifiedVerification.summary} Preview-only workflow kept this run in inspect mode.`
-            }
+              summary: `${session.latestResult.unifiedVerification.summary} Preview-only workflow kept this run in inspect mode.`,
+              traceIds: session.latestResult.unifiedVerification.traceIds
+            },
+            recentHistory: getRecentHistory(session)
           }
         : null;
+      updateAttempt(session, attempt.attemptNumber, {
+        status: "preview_only",
+        outcome: `Preview generated for ${compactPath(input.patchPreview.filePath)}; apply disabled by workflow.`,
+        completedAt: nowIso()
+      });
       session.updatedAt = nowIso();
+      syncLatestResultRecentHistory(session);
       persistSessions("record-plan-result-preview-only");
       return { session, createdApproval };
     }
@@ -655,10 +1131,40 @@ export function recordPlanResult(
       session.pendingApprovals.push(approval);
       session.status = "awaiting_approval";
       createdApproval = approval;
+      recordTimelineEvent(session, {
+        type: "approval_requested",
+        summary: `Approval requested to apply ${compactPath(input.patchPreview.filePath)}.`,
+        payload: {
+          approvalId: approval.id,
+          action: approval.action,
+          filePath: approval.targetFilePath,
+          reason: approval.reason
+        },
+        traceIds: [approval.traceId],
+        attemptNumber: attempt.attemptNumber
+      });
+      updateAttempt(session, attempt.attemptNumber, {
+        status: "awaiting_approval",
+        outcome: `Awaiting approval to apply ${compactPath(input.patchPreview.filePath)}.`,
+        traceIds: [approval.traceId]
+      });
+    } else {
+      updateAttempt(session, attempt.attemptNumber, {
+        status: decision.result === "auto-approved" ? "ready_to_resume" : "blocked",
+        outcome: truncateText(`Governor decision: ${decision.result}. ${decision.reason}`, MAX_SUMMARY_LENGTH),
+        traceIds: [decision.traceId]
+      });
     }
+  } else {
+    updateAttempt(session, attempt.attemptNumber, {
+      status: "planned",
+      outcome: "Plan completed without patch preview.",
+      completedAt: nowIso()
+    });
   }
 
   session.updatedAt = nowIso();
+  syncLatestResultRecentHistory(session);
   persistSessions("record-plan-result");
   return { session, createdApproval };
 }
@@ -694,8 +1200,30 @@ export function decideApproval(
     session.status = "active";
   }
 
+  const attempt = findAttemptByTraceId(session, approval.traceId);
   approval.decidedAt = nowIso();
-  session.updatedAt = nowIso();
+  session.updatedAt = approval.decidedAt;
+  recordTimelineEvent(session, {
+    type: "approval_decided",
+    summary: `Approval ${decision}d for ${compactPath(approval.targetFilePath)}.`,
+    payload: {
+      approvalId: approval.id,
+      decision,
+      filePath: approval.targetFilePath,
+      status: approval.status
+    },
+    traceIds: [approval.traceId],
+    attemptNumber: attempt?.attemptNumber
+  });
+  updateAttempt(session, attempt?.attemptNumber, {
+    status: decision === "approve" ? "ready_to_resume" : "blocked",
+    outcome: decision === "approve"
+      ? `Approval granted for ${compactPath(approval.targetFilePath)}.`
+      : `${decision === "deny" ? "Approval denied" : "Approval cancelled"} for ${compactPath(approval.targetFilePath)}.`,
+    traceIds: [approval.traceId],
+    completedAt: decision === "approve" ? undefined : approval.decidedAt
+  });
+  syncLatestResultRecentHistory(session);
   persistSessions("decide-approval");
   return approval;
 }
@@ -776,6 +1304,22 @@ export async function resumeSession(
     };
   }
 
+  const attempt = findAttemptByTraceId(session, approval.traceId) ?? createAttempt(session, {
+    trigger: "resume_apply",
+    reason: `Resume requested for ${compactPath(approval.targetFilePath)}.`,
+    traceIds: [approval.traceId]
+  });
+  recordTimelineEvent(session, {
+    type: "session_resumed",
+    summary: `Resume started for attempt ${attempt.attemptNumber}.`,
+    payload: {
+      approvalId: approval.id,
+      filePath: approval.targetFilePath
+    },
+    traceIds: [approval.traceId],
+    attemptNumber: attempt.attemptNumber
+  });
+
   const decision = session.governor.evaluateAction({
     traceId: approval.traceId,
     sessionId: session.id,
@@ -793,148 +1337,10 @@ export async function resumeSession(
   session.latestResult = session.latestResult
     ? {
         ...session.latestResult,
-        toolGovernorAudit: session.governor.getAuditRecords()
+        toolGovernorAudit: session.governor.getAuditRecords(),
+        recentHistory: getRecentHistory(session)
       }
     : null;
-
-  if (decision.result !== "auto-approved") {
-    const blockedUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
-      policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
-        profile: resolveWorkflowProfile({
-          classification: session.latestResult?.classification ?? {
-            workflow: session.selectedWorkflowProfile ?? "investigation",
-            confidence: 0.5,
-            rationale: "Fallback classification."
-          }
-        }),
-        task: session.task,
-        verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
-        browserVerification: input.browserVerification ?? session.defaultBrowserVerification
-      }),
-      terminalVerification: session.latestResult?.verificationResult ?? null,
-      browserVerification: session.latestResult?.browserVerificationResult ?? null
-    });
-    persistSessions("resume-policy-blocked");
-    return {
-      session,
-      applied: false,
-      message: "Action is not approved by policy.",
-      verificationResult: null,
-      browserVerificationResult: null,
-      unifiedVerification: blockedUnifiedVerification
-    };
-  }
-
-  if (!isPathInsideRepo(session.repoPath, approval.targetFilePath)) {
-    approval.status = "cancelled";
-    session.status = "failed";
-    session.updatedAt = nowIso();
-    persistSessions("resume-path-outside-repo");
-    return {
-      session,
-      applied: false,
-      message: "Target file path is outside repo boundary.",
-      verificationResult: null,
-      browserVerificationResult: null,
-      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
-        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
-          profile: resolveWorkflowProfile({
-            classification: session.latestResult?.classification ?? {
-              workflow: session.selectedWorkflowProfile ?? "investigation",
-              confidence: 0.5,
-              rationale: "Fallback classification."
-            }
-          }),
-          task: session.task,
-          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
-          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
-        }),
-        terminalVerification: null,
-        browserVerification: null
-      })
-    };
-  }
-
-  const patch = approval.patchPreview;
-  if (!patch.beforeSnippet || typeof patch.beforeSnippet !== "string") {
-    approval.status = "cancelled";
-    session.status = "failed";
-    session.updatedAt = nowIso();
-    persistSessions("resume-invalid-before-snippet");
-    return {
-      session,
-      applied: false,
-      message: "Patch preview beforeSnippet is invalid for apply.",
-      verificationResult: null,
-      browserVerificationResult: null,
-      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
-        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
-          profile: resolveWorkflowProfile({
-            classification: session.latestResult?.classification ?? {
-              workflow: session.selectedWorkflowProfile ?? "investigation",
-              confidence: 0.5,
-              rationale: "Fallback classification."
-            }
-          }),
-          task: session.task,
-          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
-          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
-        }),
-        terminalVerification: null,
-        browserVerification: null
-      })
-    };
-  }
-
-  const current = await fs.readFile(approval.targetFilePath, "utf8");
-  const occurrences = countOccurrences(current, patch.beforeSnippet);
-  if (occurrences !== 1) {
-    approval.status = "cancelled";
-    session.status = "failed";
-    session.updatedAt = nowIso();
-    persistSessions("resume-safe-apply-failed");
-    return {
-      session,
-      applied: false,
-      message: "Safe apply failed: beforeSnippet must match exactly once.",
-      verificationResult: null,
-      browserVerificationResult: null,
-      unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
-        policyDecision: session.latestResult?.verificationPolicy ?? resolveVerificationPolicy({
-          profile: resolveWorkflowProfile({
-            classification: session.latestResult?.classification ?? {
-              workflow: session.selectedWorkflowProfile ?? "investigation",
-              confidence: 0.5,
-              rationale: "Fallback classification."
-            }
-          }),
-          task: session.task,
-          verificationCommand: input.verificationCommand ?? session.defaultVerificationCommand,
-          browserVerification: input.browserVerification ?? session.defaultBrowserVerification
-        }),
-        terminalVerification: null,
-        browserVerification: null
-      })
-    };
-  }
-
-  const next = current.replace(patch.beforeSnippet, patch.afterSnippet);
-  console.info("[session] apply patch attempt", {
-    sessionId: session.id,
-    filePath: approval.targetFilePath,
-    traceId: approval.traceId
-  });
-  await fs.writeFile(approval.targetFilePath, next, "utf8");
-
-  approval.status = "applied";
-  approval.decidedAt = nowIso();
-  session.status = "applied";
-  session.updatedAt = nowIso();
-  console.info("[session] apply patch outcome", {
-    sessionId: session.id,
-    filePath: approval.targetFilePath,
-    success: true
-  });
 
   const verificationCommand =
     input.verificationCommand?.trim() ||
@@ -953,11 +1359,135 @@ export async function resumeSession(
     browserVerification
   });
 
+  if (decision.result !== "auto-approved") {
+    updateAttempt(session, attempt.attemptNumber, {
+      status: "blocked",
+      outcome: "Resume blocked because policy did not auto-approve the action.",
+      completedAt: nowIso(),
+      traceIds: [decision.traceId]
+    });
+    const blockedUnifiedVerification = session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
+      policyDecision: session.latestResult?.verificationPolicy ?? verificationPolicy,
+      terminalVerification: session.latestResult?.verificationResult ?? null,
+      browserVerification: session.latestResult?.browserVerificationResult ?? null
+    });
+    syncLatestResultRecentHistory(session);
+    persistSessions("resume-policy-blocked");
+    return {
+      session,
+      applied: false,
+      message: "Action is not approved by policy.",
+      verificationResult: null,
+      browserVerificationResult: null,
+      unifiedVerification: blockedUnifiedVerification
+    };
+  }
+
+  if (!isPathInsideRepo(session.repoPath, approval.targetFilePath)) {
+    return buildRuntimeErrorResponse(session, {
+      message: "Target file path is outside repo boundary.",
+      reason: "Resume failed because target file path was outside repo boundary.",
+      approval,
+      attemptNumber: attempt.attemptNumber,
+      traceIds: [approval.traceId],
+      verificationPolicy
+    });
+  }
+
+  const patch = approval.patchPreview;
+  if (!patch.beforeSnippet || typeof patch.beforeSnippet !== "string") {
+    return buildRuntimeErrorResponse(session, {
+      message: "Patch preview beforeSnippet is invalid for apply.",
+      reason: "Resume failed because patch preview beforeSnippet was invalid.",
+      approval,
+      attemptNumber: attempt.attemptNumber,
+      traceIds: [approval.traceId],
+      verificationPolicy
+    });
+  }
+
+  let current = "";
+  try {
+    current = await fs.readFile(approval.targetFilePath, "utf8");
+  } catch (error) {
+    return buildRuntimeErrorResponse(session, {
+      message: "Target file could not be read for apply.",
+      reason: error instanceof Error ? `Read failed during resume apply: ${error.message}` : "Read failed during resume apply.",
+      approval,
+      attemptNumber: attempt.attemptNumber,
+      traceIds: [approval.traceId],
+      verificationPolicy
+    });
+  }
+
+  const occurrences = countOccurrences(current, patch.beforeSnippet);
+  if (occurrences !== 1) {
+    return buildRuntimeErrorResponse(session, {
+      message: "Safe apply failed: beforeSnippet must match exactly once.",
+      reason: "Resume failed because beforeSnippet did not match exactly once.",
+      approval,
+      attemptNumber: attempt.attemptNumber,
+      traceIds: [approval.traceId],
+      verificationPolicy
+    });
+  }
+
+  const next = current.replace(patch.beforeSnippet, patch.afterSnippet);
+  console.info("[session] apply patch attempt", {
+    sessionId: session.id,
+    filePath: approval.targetFilePath,
+    traceId: approval.traceId
+  });
+  try {
+    await fs.writeFile(approval.targetFilePath, next, "utf8");
+  } catch (error) {
+    return buildRuntimeErrorResponse(session, {
+      message: "Patch preview could not be written to disk.",
+      reason: error instanceof Error ? `Write failed during resume apply: ${error.message}` : "Write failed during resume apply.",
+      approval,
+      attemptNumber: attempt.attemptNumber,
+      traceIds: [approval.traceId],
+      verificationPolicy
+    });
+  }
+
+  approval.status = "applied";
+  approval.decidedAt = nowIso();
+  session.status = "applied";
+  session.updatedAt = approval.decidedAt;
+  console.info("[session] apply patch outcome", {
+    sessionId: session.id,
+    filePath: approval.targetFilePath,
+    success: true
+  });
+  recordTimelineEvent(session, {
+    type: "patch_applied",
+    summary: `Applied patch to ${compactPath(approval.targetFilePath)}.`,
+    payload: {
+      approvalId: approval.id,
+      filePath: approval.targetFilePath
+    },
+    traceIds: [approval.traceId],
+    attemptNumber: attempt.attemptNumber
+  });
+
   let verificationResult: VerificationResult | null = null;
   let browserVerificationResult: BrowserVerificationResult | null = null;
 
   if (!verificationCommand || verificationPolicy.terminal === "skipped") {
     verificationResult = null;
+    recordTimelineEvent(session, {
+      type: "terminal_verification_run",
+      summary: verificationCommand
+        ? "Terminal verification skipped by policy."
+        : "No terminal verification command configured.",
+      payload: {
+        command: verificationCommand || null,
+        requirement: verificationPolicy.terminal,
+        ran: false
+      },
+      attemptNumber: attempt.attemptNumber
+    });
   } else {
     const verificationTraceId = `${approval.traceId}-verify`;
     const verificationDecision = session.governor.evaluateAction({
@@ -975,6 +1505,16 @@ export async function resumeSession(
     });
 
     if (verificationDecision.result !== "auto-approved") {
+      recordTimelineEvent(session, {
+        type: "terminal_verification_run",
+        summary: "Terminal verification blocked by policy.",
+        payload: {
+          command: verificationCommand,
+          result: verificationDecision.result
+        },
+        traceIds: [verificationDecision.traceId],
+        attemptNumber: attempt.attemptNumber
+      });
       verificationResult = null;
     } else {
       console.info("[session] verification command run", {
@@ -1006,6 +1546,20 @@ export async function resumeSession(
           }
         };
       }
+      recordTimelineEvent(session, {
+        type: "terminal_verification_run",
+        summary: verificationResult.success
+          ? `Terminal verification passed: ${truncateText(verificationResult.summary, 120)}`
+          : `Terminal verification failed: ${truncateText(verificationResult.summary, 120)}`,
+        payload: {
+          command: verificationCommand,
+          success: verificationResult.success,
+          exitCode: verificationResult.exitCode,
+          timedOut: verificationResult.timedOut
+        },
+        traceIds: [verificationTraceId],
+        attemptNumber: attempt.attemptNumber
+      });
       console.info("[session] verification command outcome", {
         sessionId: session.id,
         success: verificationResult.success,
@@ -1063,16 +1617,107 @@ export async function resumeSession(
           url: browserVerification.url,
           traceId: runDecision.traceId
         });
-        browserVerificationResult = await runBrowserVerification(runDecision.traceId, browserVerification);
+        try {
+          browserVerificationResult = await runBrowserVerification(runDecision.traceId, browserVerification);
+        } catch (error) {
+          return buildRuntimeErrorResponse(session, {
+            message: "Browser verification failed to execute.",
+            reason: error instanceof Error
+              ? `Browser verification runtime error: ${error.message}`
+              : "Browser verification runtime error.",
+            approval,
+            attemptNumber: attempt.attemptNumber,
+            traceIds: [runDecision.traceId],
+            verificationPolicy
+          });
+        }
+        recordTimelineEvent(session, {
+          type: "browser_verification_run",
+          summary: browserVerificationResult.success
+            ? `Browser verification passed for ${browserVerification.url}.`
+            : `Browser verification failed for ${browserVerification.url}.`,
+          payload: {
+            url: browserVerification.url,
+            success: browserVerificationResult.success,
+            status: browserVerificationResult.status
+          },
+          traceIds: [runDecision.traceId],
+          attemptNumber: attempt.attemptNumber
+        });
         console.info("[session] browser verification outcome", {
           sessionId: session.id,
           url: browserVerification.url,
           success: browserVerificationResult.success,
           status: browserVerificationResult.status
         });
+      } else {
+        recordTimelineEvent(session, {
+          type: "browser_verification_run",
+          summary: "Browser verification blocked by policy.",
+          payload: {
+            url: browserVerification.url,
+            openResult: openDecision.result,
+            inspectResult: inspectDecision.result,
+            runResult: runDecision.result
+          },
+          traceIds: uniqueStrings([openDecision.traceId, inspectDecision.traceId, runDecision.traceId]),
+          attemptNumber: attempt.attemptNumber
+        });
       }
+    } else {
+      recordTimelineEvent(session, {
+        type: "browser_verification_run",
+        summary: "Browser verification blocked before page open.",
+        payload: {
+          url: browserVerification.url,
+          openResult: openDecision.result
+        },
+        traceIds: [openDecision.traceId],
+        attemptNumber: attempt.attemptNumber
+      });
     }
+  } else {
+    recordTimelineEvent(session, {
+      type: "browser_verification_run",
+      summary: browserVerification?.url
+        ? "Browser verification skipped by policy."
+        : "No browser verification requested.",
+      payload: {
+        url: browserVerification?.url ?? null,
+        requirement: verificationPolicy.browser,
+        ran: false
+      },
+      attemptNumber: attempt.attemptNumber
+    });
   }
+
+  const unifiedVerification = buildUnifiedVerificationResult({
+    policyDecision: verificationPolicy,
+    terminalVerification: verificationResult,
+    browserVerification: browserVerificationResult
+  });
+  recordTimelineEvent(session, {
+    type: "verification_result_aggregated",
+    summary: `Verification aggregated as ${unifiedVerification.overallStatus}.`,
+    payload: {
+      overallStatus: unifiedVerification.overallStatus,
+      verificationDecision: unifiedVerification.verificationDecision
+    },
+    traceIds: unifiedVerification.traceIds,
+    attemptNumber: attempt.attemptNumber
+  });
+
+  updateAttempt(session, attempt.attemptNumber, {
+    status: unifiedVerification.overallStatus === "fail" ? "failed" : "applied",
+    outcome: `Patch applied; verification ${unifiedVerification.overallStatus}.`,
+    completedAt: nowIso(),
+    traceIds: uniqueStrings([
+      approval.traceId,
+      verificationResult?.trace.traceId ?? null,
+      browserVerificationResult?.trace.traceId ?? null,
+      ...unifiedVerification.traceIds
+    ])
+  });
 
   session.latestResult = session.latestResult
     ? {
@@ -1081,14 +1726,12 @@ export async function resumeSession(
         verificationPolicy,
         verificationResult,
         browserVerificationResult,
-        unifiedVerification: buildUnifiedVerificationResult({
-          policyDecision: verificationPolicy,
-          terminalVerification: verificationResult,
-          browserVerification: browserVerificationResult
-        }),
-        toolGovernorAudit: session.governor.getAuditRecords()
+        unifiedVerification,
+        toolGovernorAudit: session.governor.getAuditRecords(),
+        recentHistory: getRecentHistory(session)
       }
     : null;
+  syncLatestResultRecentHistory(session);
   persistSessions("resume-session-applied");
 
   const commandMessage = !verificationCommand
@@ -1112,10 +1755,6 @@ export async function resumeSession(
     message: `Patch preview applied; ${commandMessage}; ${browserMessage}.`,
     verificationResult,
     browserVerificationResult,
-    unifiedVerification: session.latestResult?.unifiedVerification ?? buildUnifiedVerificationResult({
-      policyDecision: verificationPolicy,
-      terminalVerification: verificationResult,
-      browserVerification: browserVerificationResult
-    })
+    unifiedVerification
   };
 }

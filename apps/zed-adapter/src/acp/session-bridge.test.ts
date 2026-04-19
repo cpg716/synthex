@@ -68,7 +68,11 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
         executionTrace: null,
         contextTrace: null,
         toolGovernorAudit: [],
-        pendingApproval: null
+        pendingApproval: null,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
       };
     },
     async listPendingApprovals(): Promise<AgentSessionApprovalsResponse> {
@@ -106,6 +110,10 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        },
         latestResult: null
       };
     }
@@ -191,7 +199,11 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
         executionTrace: null,
         contextTrace: null,
         toolGovernorAudit: [],
-        pendingApproval: null
+        pendingApproval: null,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
       };
     },
     async listPendingApprovals(sessionId: string): Promise<AgentSessionApprovalsResponse> {
@@ -232,6 +244,10 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        },
         latestResult: null
       };
     }

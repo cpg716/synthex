@@ -96,6 +96,10 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
         executionTrace: null,
         contextTrace: null,
         toolGovernorAudit: [],
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        },
         pendingApproval: {
           id: approvalId,
           action: "write_file",
@@ -168,7 +172,11 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
         verificationResult: null,
         browserVerificationResult: null,
         pendingApprovals: [],
-        latestResult: null
+        latestResult: null,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
       });
     }
     return sendJson(res, { error: `${method} ${url}` }, 404);

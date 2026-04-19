@@ -145,7 +145,11 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             sessionStatus: persisted.session.status,
             workflowProfile: persisted.session.latestResult?.workflowProfile ?? workflowProfile,
             verificationPolicy,
-            classification: effectiveClassification
+            classification: effectiveClassification,
+            recentHistory: persisted.session.latestResult?.recentHistory ?? {
+              timeline: [],
+              attempts: []
+            }
           };
         })()
       : {
@@ -164,7 +168,11 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
           sessionStatus: session.status,
           workflowProfile,
           verificationPolicy,
-          classification: effectiveClassification
+          classification: effectiveClassification,
+          recentHistory: {
+            timeline: [],
+            attempts: []
+          }
         };
 
     return reply.send({
@@ -182,7 +190,8 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       executionTrace: patchPreview.executionTrace,
       contextTrace: patchPreview.contextTrace,
       toolGovernorAudit: patchPreview.toolGovernorAudit,
-      pendingApproval: patchPreview.pendingApproval
+      pendingApproval: patchPreview.pendingApproval,
+      recentHistory: patchPreview.recentHistory
     });
   });
 }

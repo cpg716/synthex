@@ -167,6 +167,49 @@ export interface PlanResponse {
     targetFilePath: string;
     createdAt: string;
   } | null;
+  recentHistory?: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
+}
+
+export interface SessionTimelineEvent {
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  type:
+    | "session_created"
+    | "task_planned"
+    | "patch_preview_generated"
+    | "approval_requested"
+    | "approval_decided"
+    | "session_resumed"
+    | "patch_applied"
+    | "terminal_verification_run"
+    | "browser_verification_run"
+    | "verification_result_aggregated"
+    | "recovery_loaded"
+    | "runtime_error";
+  summary: string;
+  payload: Record<string, string | number | boolean | null>;
+  traceIds: string[];
+  attemptNumber?: number;
+  source: "session-history-v1";
+}
+
+export interface SessionAttempt {
+  id: string;
+  sessionId: string;
+  attemptNumber: number;
+  trigger: string;
+  reason: string;
+  status: "planned" | "awaiting_approval" | "ready_to_resume" | "preview_only" | "applied" | "blocked" | "failed";
+  outcome: string;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  eventIds: string[];
+  traceIds: string[];
 }
 
 export async function requestPlan(input: {
@@ -258,6 +301,10 @@ export async function resumeSession(
   browserVerificationResult: PlanResponse["browserVerificationResult"];
   pendingApprovals: Array<{ id: string }>;
   latestResult: PlanResponse | null;
+  recentHistory: {
+    timeline: SessionTimelineEvent[];
+    attempts: SessionAttempt[];
+  };
 }> {
   const response = await fetch(`http://localhost:8787/sessions/${sessionId}/resume`, {
     method: "POST",
@@ -280,5 +327,41 @@ export async function resumeSession(
     browserVerificationResult: PlanResponse["browserVerificationResult"];
     pendingApprovals: Array<{ id: string }>;
     latestResult: PlanResponse | null;
+    recentHistory: {
+      timeline: SessionTimelineEvent[];
+      attempts: SessionAttempt[];
+    };
+  }>;
+}
+
+export async function getSessionTimeline(sessionId: string): Promise<{
+  sessionId: string;
+  status: string;
+  timeline: SessionTimelineEvent[];
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/timeline`);
+  if (!response.ok) {
+    throw new Error("Failed to load session timeline");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    timeline: SessionTimelineEvent[];
+  }>;
+}
+
+export async function getSessionAttempts(sessionId: string): Promise<{
+  sessionId: string;
+  status: string;
+  attempts: SessionAttempt[];
+}> {
+  const response = await fetch(`http://localhost:8787/sessions/${sessionId}/attempts`);
+  if (!response.ok) {
+    throw new Error("Failed to load session attempts");
+  }
+  return response.json() as Promise<{
+    sessionId: string;
+    status: string;
+    attempts: SessionAttempt[];
   }>;
 }

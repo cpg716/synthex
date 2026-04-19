@@ -4,9 +4,12 @@ import {
   createOrContinueSession,
   decideApproval,
   getSession,
+  getSessionAttempts,
+  getSessionHistory,
   getLatestSessionForRepoPath,
   getLatestSessionResultSnapshot,
   getSessionStoreDiagnostics,
+  getSessionTimeline,
   listPendingApprovals,
   resumeSession
 } from "../services/session-service.js";
@@ -61,7 +64,11 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       workflowProfile: session.latestResult?.workflowProfile ?? null,
       unifiedVerification: session.latestResult?.unifiedVerification ?? null,
       latestResult: session.latestResult,
-      pendingApprovals: listPendingApprovals(session.id)
+      pendingApprovals: listPendingApprovals(session.id),
+      recentHistory: session.latestResult?.recentHistory ?? {
+        timeline: [],
+        attempts: []
+      }
     });
   });
 
@@ -85,6 +92,41 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       return reply.status(404).send({ error: "Session not found" });
     }
     return reply.send(result);
+  });
+
+  app.get("/sessions/:sessionId/timeline", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const session = getSession(params.sessionId);
+    if (!session) {
+      return reply.status(404).send({ error: "Session not found" });
+    }
+    return reply.send({
+      sessionId: session.id,
+      status: session.status,
+      timeline: getSessionTimeline(session.id)
+    });
+  });
+
+  app.get("/sessions/:sessionId/attempts", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const session = getSession(params.sessionId);
+    if (!session) {
+      return reply.status(404).send({ error: "Session not found" });
+    }
+    return reply.send({
+      sessionId: session.id,
+      status: session.status,
+      attempts: getSessionAttempts(session.id)
+    });
+  });
+
+  app.get("/sessions/:sessionId/history", async (request, reply) => {
+    const params = z.object({ sessionId: z.string().min(1) }).parse(request.params);
+    const history = getSessionHistory(params.sessionId);
+    if (!history) {
+      return reply.status(404).send({ error: "Session not found" });
+    }
+    return reply.send(history);
   });
 
   app.post("/sessions/:sessionId/approvals/:approvalId", async (request, reply) => {
@@ -127,7 +169,11 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         unifiedVerification: resumed.unifiedVerification,
         workflowProfile: resumed.session.latestResult?.workflowProfile ?? null,
         pendingApprovals: listPendingApprovals(resumed.session.id),
-        latestResult: resumed.session.latestResult
+        latestResult: resumed.session.latestResult,
+        recentHistory: resumed.session.latestResult?.recentHistory ?? {
+          timeline: [],
+          attempts: []
+        }
       });
     } catch (error) {
       return reply.status(404).send({

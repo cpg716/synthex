@@ -57,7 +57,11 @@ const planResponse: AgentPlanResponse = {
   executionTrace: null,
   contextTrace: null,
   toolGovernorAudit: [],
-  pendingApproval: null
+  pendingApproval: null,
+  recentHistory: {
+    timeline: [],
+    attempts: []
+  }
 };
 
 test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
@@ -66,6 +70,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.sessionStatus, "awaiting_approval");
   assert.equal(mapped.workflowProfile.name, "bugfix");
   assert.deepEqual(mapped.plan.steps, ["a"]);
+  assert.deepEqual(mapped.recentHistory.timeline, []);
 });
 
 test("mapResumeResponseToZed maps latest result fields", () => {
@@ -79,6 +84,10 @@ test("mapResumeResponseToZed maps latest result fields", () => {
     verificationResult: null,
     browserVerificationResult: null,
     pendingApprovals: [],
+    recentHistory: {
+      timeline: [],
+      attempts: []
+    },
     latestResult: {
       classification: {},
       workflowProfile: planResponse.workflowProfile,
@@ -91,7 +100,11 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       browserVerificationResult: null,
       executionTrace: null,
       contextTrace: null,
-      toolGovernorAudit: []
+      toolGovernorAudit: [],
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }
   };
 
@@ -99,4 +112,5 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   assert.equal(mapped.applied, true);
   assert.equal(mapped.unifiedVerification.overallStatus, "not_run");
   assert.equal(mapped.latest?.plan.summary, "s");
+  assert.deepEqual(mapped.recentHistory.attempts, []);
 });

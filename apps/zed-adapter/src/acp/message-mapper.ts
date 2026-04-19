@@ -14,7 +14,8 @@ export function mapPlanResponseToZed(response: AgentPlanResponse): ZedSessionSta
     toolGovernorAudit: response.toolGovernorAudit,
     terminalVerification: response.verificationResult,
     browserVerification: response.browserVerificationResult,
-    pendingApproval: response.pendingApproval
+    pendingApproval: response.pendingApproval,
+    recentHistory: response.recentHistory
   };
 }
 
@@ -29,7 +30,8 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
     pendingApprovals: response.pendingApprovals,
     terminalVerification: response.verificationResult,
     browserVerification: response.browserVerificationResult,
-    latest: mapLatestResultSnapshot(response.latestResult)
+    latest: mapLatestResultSnapshot(response.latestResult),
+    recentHistory: response.recentHistory
   };
 }
 
@@ -45,7 +47,8 @@ export function mapLatestResultSnapshot(latestResult: AgentResumeResponse["lates
         contextTrace: latestResult.contextTrace,
         toolGovernorAudit: latestResult.toolGovernorAudit,
         terminalVerification: latestResult.verificationResult,
-        browserVerification: latestResult.browserVerificationResult
+        browserVerification: latestResult.browserVerificationResult,
+        recentHistory: latestResult.recentHistory
       }
     : null;
 }

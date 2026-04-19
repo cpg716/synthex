@@ -56,6 +56,8 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     const approvalId = body.pendingApproval?.id as string;
     assert.ok(sessionId);
     assert.ok(approvalId);
+    assert.equal(Array.isArray(body.recentHistory?.timeline), true);
+    assert.equal(Array.isArray(body.recentHistory?.attempts), true);
 
     const listed = await app.inject({
       method: "GET",
@@ -83,6 +85,85 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.equal(resumeBody.verificationResult?.success, true);
     assert.equal(String(resumeBody.verificationResult?.stdout ?? "").includes("route-verify-ok"), true);
     assert.ok(resumeBody.unifiedVerification);
+    assert.equal(Array.isArray(resumeBody.recentHistory?.timeline), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("session history endpoints expose timeline and attempts", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-routes-history-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const t = 1;\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({
+            summary: "s",
+            assumptions: ["a"],
+            candidateFiles: [entryFile],
+            steps: ["step"],
+            risks: ["r"],
+            confidence: 0.5
+          }) } }]
+        })
+      } as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          filePath: entryFile,
+          beforeSnippet: "const t = 1;\n",
+          afterSnippet: "const t = 2;\n",
+          rationale: "r",
+          confidence: 0.8
+        }) } }]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const planned = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+    });
+    const planBody = planned.json() as any;
+    const sessionId = planBody.sessionId as string;
+
+    const timeline = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/timeline`
+    });
+    assert.equal(timeline.statusCode, 200);
+    const timelineBody = timeline.json() as any;
+    assert.equal(timelineBody.timeline.some((event: any) => event.type === "task_planned"), true);
+
+    const attempts = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/attempts`
+    });
+    assert.equal(attempts.statusCode, 200);
+    const attemptsBody = attempts.json() as any;
+    assert.equal(attemptsBody.attempts.length, 1);
+
+    const history = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}/history`
+    });
+    assert.equal(history.statusCode, 200);
+    const historyBody = history.json() as any;
+    assert.equal(Array.isArray(historyBody.timeline), true);
+    assert.equal(Array.isArray(historyBody.attempts), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

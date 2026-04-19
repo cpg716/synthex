@@ -57,7 +57,11 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
     toolGovernorAudit: [],
     terminalVerification: null,
     browserVerification: null,
-    pendingApproval: null
+    pendingApproval: null,
+    recentHistory: {
+      timeline: [],
+      attempts: []
+    }
   };
 }
 
@@ -85,11 +89,19 @@ test("ACP runtime routes start_task and emits accepted/running/result events", a
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => ({
       sessionId: "sess-1",
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     })
   };
 
@@ -132,11 +144,19 @@ test("ACP runtime handles initialize handshake request", async () => {
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => ({
       sessionId: "sess-1",
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     })
   };
 
@@ -177,7 +197,11 @@ test("ACP runtime returns structured missing-session error", async () => {
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => {
       throw new Error("No active session available for latest result lookup.");
@@ -216,11 +240,19 @@ test("ACP runtime maps approval mismatch error", async () => {
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => ({
       sessionId: "sess-y",
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     })
   };
 
@@ -258,13 +290,29 @@ test("ACP runtime emits resumed_result_available and supports latest result look
       terminalVerification: null,
       browserVerification: null,
       latest: {
-        plan: buildTaskResult("sess-z").plan
+        plan: buildTaskResult("sess-z").plan,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
+      },
+      recentHistory: {
+        timeline: [],
+        attempts: []
       }
     }),
     getLatestSessionResult: async () => ({
       sessionId: "sess-z",
       latest: {
-        plan: buildTaskResult("sess-z").plan
+        plan: buildTaskResult("sess-z").plan,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
+      },
+      recentHistory: {
+        timeline: [],
+        attempts: []
       }
     })
   };
@@ -308,11 +356,19 @@ test("ACP runtime returns malformed bridge response error", async () => {
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => ({
       sessionId: "sess-m",
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     })
   };
 
@@ -350,14 +406,26 @@ test("ACP runtime can fetch latest recovered result from bridge when cache is em
       pendingApprovals: [],
       terminalVerification: null,
       browserVerification: null,
-      latest: null
+      latest: null,
+      recentHistory: {
+        timeline: [],
+        attempts: []
+      }
     }),
     getLatestSessionResult: async () => {
       bridgeLatestCalls += 1;
       return {
         sessionId: "sess-recovered",
         latest: {
-          plan: buildTaskResult("sess-recovered").plan
+          plan: buildTaskResult("sess-recovered").plan,
+          recentHistory: {
+            timeline: [],
+            attempts: []
+          }
+        },
+        recentHistory: {
+          timeline: [],
+          attempts: []
         }
       };
     }

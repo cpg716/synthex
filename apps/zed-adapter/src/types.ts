@@ -170,6 +170,50 @@ export interface PendingApprovalShape {
   createdAt: string;
 }
 
+export interface SessionTimelineEventShape {
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  type:
+    | "session_created"
+    | "task_planned"
+    | "patch_preview_generated"
+    | "approval_requested"
+    | "approval_decided"
+    | "session_resumed"
+    | "patch_applied"
+    | "terminal_verification_run"
+    | "browser_verification_run"
+    | "verification_result_aggregated"
+    | "recovery_loaded"
+    | "runtime_error";
+  summary: string;
+  payload: Record<string, string | number | boolean | null>;
+  traceIds: string[];
+  attemptNumber?: number;
+  source: "session-history-v1";
+}
+
+export interface SessionAttemptShape {
+  id: string;
+  sessionId: string;
+  attemptNumber: number;
+  trigger: string;
+  reason: string;
+  status: "planned" | "awaiting_approval" | "ready_to_resume" | "preview_only" | "applied" | "blocked" | "failed";
+  outcome: string;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  eventIds: string[];
+  traceIds: string[];
+}
+
+export interface SessionRecentHistoryShape {
+  timeline: SessionTimelineEventShape[];
+  attempts: SessionAttemptShape[];
+}
+
 export interface AgentPlanResponse {
   sessionId: string;
   sessionStatus: string;
@@ -186,6 +230,7 @@ export interface AgentPlanResponse {
   contextTrace: ContextTraceShape | null;
   toolGovernorAudit: unknown[];
   pendingApproval: PendingApprovalShape | null;
+  recentHistory: SessionRecentHistoryShape;
 }
 
 export interface AgentSessionApprovalsResponse {
@@ -205,6 +250,7 @@ export interface AgentResumeResponse {
   browserVerificationResult: BrowserVerificationShape | null;
   pendingApprovals: PendingApprovalShape[];
   latestResult: Omit<AgentPlanResponse, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
+  recentHistory: SessionRecentHistoryShape;
 }
 
 export interface AgentLatestSessionResponse {
@@ -214,6 +260,7 @@ export interface AgentLatestSessionResponse {
   unifiedVerification?: UnifiedVerificationShape | null;
   latestResult: AgentResumeResponse["latestResult"];
   pendingApprovals: PendingApprovalShape[];
+  recentHistory?: SessionRecentHistoryShape;
 }
 
 export interface ZedTaskRequest {
@@ -239,6 +286,7 @@ export interface ZedSessionStartResult {
   terminalVerification: TerminalVerificationShape | null;
   browserVerification: BrowserVerificationShape | null;
   pendingApproval: PendingApprovalShape | null;
+  recentHistory: SessionRecentHistoryShape;
 }
 
 export interface ZedResumeResult {
@@ -252,6 +300,7 @@ export interface ZedResumeResult {
   terminalVerification: TerminalVerificationShape | null;
   browserVerification: BrowserVerificationShape | null;
   latest: Omit<ZedSessionStartResult, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
+  recentHistory: SessionRecentHistoryShape;
 }
 
 export type ZedRuntimeRequest =

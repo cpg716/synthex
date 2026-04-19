@@ -7,7 +7,10 @@ import type { PatchPreview, TaskPlan } from "@synthex/shared";
 import {
   createOrContinueSession,
   decideApproval,
+  getSessionAttempts,
+  getSessionHistory,
   getLatestSessionResultSnapshot,
+  getSessionTimeline,
   initializeSessionStore,
   listPendingApprovals,
   recordPlanResult,
@@ -97,6 +100,12 @@ test("session transitions: pending -> approved -> applied", async () => {
 
   const updated = await fs.readFile(entryFile, "utf8");
   assert.equal(updated.includes("const x = 2;"), true);
+  const timeline = getSessionTimeline(session.id);
+  assert.equal(timeline.some((event) => event.type === "patch_applied"), true);
+  assert.equal(timeline.some((event) => event.type === "verification_result_aggregated"), true);
+  const attempts = getSessionAttempts(session.id);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0]?.status, "applied");
 });
 
 test("denied approval blocks resume apply", async () => {
@@ -251,6 +260,8 @@ test("session store supports persistence write/read cycle", async () => {
   assert.ok(recovered);
   assert.equal(recovered?.latestResult?.plan.summary, "summary");
   assert.equal(recovered?.pendingApprovals.length, 1);
+  assert.equal((recovered?.recentHistory.timeline.length ?? 0) > 0, true);
+  assert.equal((recovered?.recentHistory.attempts.length ?? 0) > 0, true);
 });
 
 test("investigation workflow remains preview-only and does not create pending approval", async () => {
@@ -299,4 +310,80 @@ test("investigation workflow remains preview-only and does not create pending ap
   assert.equal(listPendingApprovals(session.id).length, 0);
   assert.equal(recorded.session.latestResult?.workflowProfile.name, "investigation");
   assert.equal(recorded.session.latestResult?.unifiedVerification.overallStatus, "not_run");
+  assert.equal(recorded.session.latestResult?.recentHistory.attempts[0]?.status, "preview_only");
+});
+
+test("session history captures planning and approval lifecycle", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-history-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  await fs.writeFile(entryFile, "const h = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile
+  });
+
+  const recorded = recordPlanResult(session.id, {
+    classification,
+    promptShape: {},
+    plan,
+    patchPreview: patch(entryFile, "const h = 1;\n", "const h = 2;\n"),
+    executionTrace: {
+      traceId: "trace-history",
+      stepsAttempted: ["entry_file_only"],
+      repoIntelligenceQuery: null,
+      grepUsed: false,
+      grepQuery: null,
+      extraFileRead: null,
+      selectedContextSources: [entryFile],
+      toolDecisions: []
+    },
+    contextTrace: {
+      contextSources: [entryFile],
+      repoIntelligenceContext: "",
+      languageHintContext: "",
+      grepContext: "",
+      additionalFileContext: ""
+    },
+    toolGovernorAudit: []
+  });
+
+  assert.ok(recorded.createdApproval);
+  const approval = decideApproval(session.id, recorded.createdApproval!.id, "approve");
+  const history = getSessionHistory(session.id);
+
+  assert.ok(history);
+  assert.equal(history?.timeline.some((event) => event.type === "task_planned"), true);
+  assert.equal(history?.timeline.some((event) => event.type === "patch_preview_generated"), true);
+  assert.equal(history?.timeline.some((event) => event.type === "approval_requested"), true);
+  assert.equal(history?.timeline.some((event) => event.type === "approval_decided"), true);
+  assert.equal(history?.attempts[0]?.attemptNumber, 1);
+  assert.equal(history?.attempts[0]?.traceIds.includes(approval.traceId), true);
+});
+
+test("partial legacy store recovers without history arrays", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "session-store-legacy-"));
+  const storePath = path.join(root, "sessions.json");
+  await fs.writeFile(storePath, JSON.stringify({
+    version: 1,
+    savedAt: new Date().toISOString(),
+    sessions: [{
+      id: "sess-legacy",
+      repoPath: "/tmp/repo",
+      task: "legacy",
+      status: "active",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      pendingApprovals: [],
+      latestResult: null
+    }]
+  }, null, 2), "utf8");
+
+  resetSessionStoreForTests();
+  initializeSessionStore({ storagePath: storePath });
+  const history = getSessionHistory("sess-legacy");
+  assert.ok(history);
+  assert.equal(history?.attempts.length, 0);
+  assert.equal(history?.timeline.some((event) => event.type === "recovery_loaded"), true);
 });

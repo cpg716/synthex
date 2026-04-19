@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { decideApproval, listPendingApprovals, requestPlan, resumeSession } from "./api/client";
+import {
+  decideApproval,
+  getSessionAttempts,
+  getSessionTimeline,
+  listPendingApprovals,
+  requestPlan,
+  resumeSession
+} from "./api/client";
 
 export default function App() {
   const [sessionId, setSessionId] = useState("");
@@ -11,6 +18,8 @@ export default function App() {
   const [browserVerificationUrl, setBrowserVerificationUrl] = useState("");
   const [result, setResult] = useState<any>(null);
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
+  const [timeline, setTimeline] = useState<any[]>([]);
+  const [attempts, setAttempts] = useState<any[]>([]);
   const [resumeMessage, setResumeMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -38,6 +47,8 @@ export default function App() {
       if (res.pendingApproval) {
         setPendingApprovals([res.pendingApproval]);
       }
+      setTimeline(res.recentHistory?.timeline ?? []);
+      setAttempts(res.recentHistory?.attempts ?? []);
     } finally {
       setLoading(false);
     }
@@ -49,6 +60,18 @@ export default function App() {
     }
     const approvals = await listPendingApprovals(sessionId);
     setPendingApprovals(approvals.pendingApprovals);
+  }
+
+  async function refreshHistory() {
+    if (!sessionId) {
+      return;
+    }
+    const [timelineResponse, attemptResponse] = await Promise.all([
+      getSessionTimeline(sessionId),
+      getSessionAttempts(sessionId)
+    ]);
+    setTimeline(timelineResponse.timeline);
+    setAttempts(attemptResponse.attempts);
   }
 
   async function onDecision(approvalId: string, decision: "approve" | "deny" | "cancel") {
@@ -75,7 +98,10 @@ export default function App() {
     if (resumed.latestResult) {
       setResult(resumed.latestResult);
     }
+    setTimeline(resumed.recentHistory?.timeline ?? []);
+    setAttempts(resumed.recentHistory?.attempts ?? []);
     await refreshApprovals();
+    await refreshHistory();
   }
 
   return (
@@ -114,6 +140,7 @@ export default function App() {
           <pre>{sessionId}</pre>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" onClick={refreshApprovals}>Refresh Approvals</button>
+            <button type="button" onClick={refreshHistory}>Refresh History</button>
             <button type="button" onClick={onResume}>Resume Session</button>
           </div>
           {resumeMessage && <pre>{resumeMessage}</pre>}
@@ -136,6 +163,49 @@ export default function App() {
 
       {result && (
         <div style={{ display: "grid", gap: 24 }}>
+          <section>
+            <h2>Recent Attempts</h2>
+            {attempts.length === 0
+              ? <p>No attempts recorded yet.</p>
+              : (
+                <div style={{ display: "grid", gap: 12 }}>
+                  {attempts.slice().reverse().map((attempt) => (
+                    <div key={attempt.id} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
+                      <p><strong>Attempt #{attempt.attemptNumber}</strong> · {attempt.status}</p>
+                      <p><strong>Trigger:</strong> {attempt.trigger}</p>
+                      <p><strong>Reason:</strong> {attempt.reason}</p>
+                      <p><strong>Outcome:</strong> {attempt.outcome}</p>
+                      <p><strong>Started:</strong> {attempt.startedAt}</p>
+                      <p><strong>Updated:</strong> {attempt.updatedAt}</p>
+                      {attempt.completedAt && <p><strong>Completed:</strong> {attempt.completedAt}</p>}
+                      <p><strong>Events:</strong> {attempt.eventIds.length} · <strong>Trace refs:</strong> {attempt.traceIds.join(", ") || "none"}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </section>
+
+          <section>
+            <h2>Timeline</h2>
+            {timeline.length === 0
+              ? <p>No timeline events recorded yet.</p>
+              : (
+                <div style={{ display: "grid", gap: 12 }}>
+                  {timeline.slice().reverse().map((event) => (
+                    <div key={event.id} style={{ borderLeft: "4px solid #333", padding: "8px 12px", background: "#fafafa" }}>
+                      <p><strong>{event.type}</strong> · {event.timestamp}</p>
+                      <p>{event.summary}</p>
+                      <p><strong>Attempt:</strong> {event.attemptNumber ?? "n/a"}</p>
+                      <p><strong>Trace refs:</strong> {event.traceIds.join(", ") || "none"}</p>
+                      {Object.keys(event.payload ?? {}).length > 0 && (
+                        <pre>{JSON.stringify(event.payload, null, 2)}</pre>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+          </section>
+
           <section>
             <h2>Classification</h2>
             <pre>{JSON.stringify(result.classification, null, 2)}</pre>

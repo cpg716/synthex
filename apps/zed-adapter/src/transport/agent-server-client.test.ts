@@ -64,7 +64,11 @@ test("AgentServerClient maps task plan request payload", async () => {
         executionTrace: null,
         contextTrace: null,
         toolGovernorAudit: [],
-        pendingApproval: null
+        pendingApproval: null,
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
       })
     } as Response;
   }) as typeof fetch;
@@ -114,7 +118,11 @@ test("AgentServerClient maps latest session result endpoints", async () => {
         sessionId: "sess-2",
         status: "awaiting_approval",
         latestResult: null,
-        pendingApprovals: []
+        pendingApprovals: [],
+        recentHistory: {
+          timeline: [],
+          attempts: []
+        }
       })
     } as Response;
   }) as typeof fetch;
