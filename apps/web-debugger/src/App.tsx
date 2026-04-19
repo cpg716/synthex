@@ -1,16 +1,169 @@
-import { useState } from "react";
+import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import type { PlanResponse, SessionAttempt, SessionTimelineEvent } from "./api/client";
 import {
   applyRemediationPreview,
   decideApproval,
-  getSessionResult,
   getSessionAttempts,
+  getSessionResult,
   getSessionTimeline,
   listPendingApprovals,
   rePreviewUnresolved,
-  requestRemediationReapproval,
   requestPlan,
+  requestRemediationReapproval,
   resumeSession
 } from "./api/client";
+import {
+  buildApplySummary,
+  buildHistorySummary,
+  buildSummaryCards,
+  buildTimelineStory,
+  buildVerificationSummary,
+  compactPath,
+  toneForStatus,
+  type DebuggerTone
+} from "./presentation";
+
+type PendingApproval = Awaited<ReturnType<typeof listPendingApprovals>>["pendingApprovals"][number];
+
+const pageStyle: CSSProperties = {
+  background: "linear-gradient(180deg, #f7f9fc 0%, #eef3fb 100%)",
+  color: "#0f172a",
+  minHeight: "100vh",
+  padding: 24,
+  fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif"
+};
+
+const cardStyle: CSSProperties = {
+  background: "#ffffff",
+  border: "1px solid #dbe5f0",
+  borderRadius: 16,
+  padding: 18,
+  boxShadow: "0 10px 30px rgba(15, 23, 42, 0.06)"
+};
+
+const mutedTextStyle: CSSProperties = {
+  color: "#475569",
+  margin: 0
+};
+
+const rawPreStyle: CSSProperties = {
+  whiteSpace: "pre-wrap",
+  overflowX: "auto",
+  background: "#0f172a",
+  color: "#e2e8f0",
+  borderRadius: 12,
+  padding: 14,
+  fontSize: 12,
+  lineHeight: 1.45
+};
+
+function tonePalette(tone: DebuggerTone): { background: string; color: string; border: string } {
+  switch (tone) {
+    case "success":
+      return { background: "#e8f7ef", color: "#166534", border: "#b9e7c8" };
+    case "warning":
+      return { background: "#fff6e8", color: "#9a6700", border: "#f4d08c" };
+    case "danger":
+      return { background: "#fdecec", color: "#b42318", border: "#f0b1ab" };
+    case "info":
+      return { background: "#e9f2ff", color: "#1d4ed8", border: "#bfd5ff" };
+    default:
+      return { background: "#eef2f7", color: "#334155", border: "#d5dde8" };
+  }
+}
+
+function StatusPill({ label, tone }: { label: string; tone: DebuggerTone }) {
+  const palette = tonePalette(tone);
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "4px 10px",
+        borderRadius: 999,
+        border: `1px solid ${palette.border}`,
+        background: palette.background,
+        color: palette.color,
+        fontSize: 12,
+        fontWeight: 700,
+        textTransform: "capitalize"
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
+function Section({
+  title,
+  subtitle,
+  children
+}: {
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section style={cardStyle}>
+      <div style={{ marginBottom: 16 }}>
+        <h2 style={{ margin: 0, fontSize: 20 }}>{title}</h2>
+        {subtitle && <p style={{ ...mutedTextStyle, marginTop: 6 }}>{subtitle}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function SummaryCard({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: DebuggerTone }) {
+  return (
+    <div
+      style={{
+        ...cardStyle,
+        padding: 16,
+        display: "grid",
+        gap: 8
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <p style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#64748b" }}>
+          {label}
+        </p>
+        <StatusPill label={tone} tone={tone} />
+      </div>
+      <p style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{value}</p>
+      <p style={mutedTextStyle}>{detail}</p>
+    </div>
+  );
+}
+
+function RawDetails({ label, data, defaultOpen = false }: { label: string; data: unknown; defaultOpen?: boolean }) {
+  return (
+    <details open={defaultOpen} style={{ marginTop: 10 }}>
+      <summary style={{ cursor: "pointer", fontWeight: 700, color: "#1e293b" }}>{label}</summary>
+      <pre style={{ ...rawPreStyle, marginTop: 10 }}>{JSON.stringify(data, null, 2)}</pre>
+    </details>
+  );
+}
+
+function KeyValue({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div style={{ display: "grid", gap: 4 }}>
+      <p style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#64748b" }}>{label}</p>
+      <div style={{ fontSize: 14, lineHeight: 1.5 }}>{value}</div>
+    </div>
+  );
+}
+
+function safeList(values: string[] | undefined | null): string {
+  return values && values.length > 0 ? values.map((value) => compactPath(value)).join(", ") : "none";
+}
+
+async function copyText(value: string): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+  }
+}
 
 export default function App() {
   const [sessionId, setSessionId] = useState("");
@@ -20,14 +173,14 @@ export default function App() {
   const [workflowProfile, setWorkflowProfile] = useState<"" | "investigation" | "bugfix" | "refactor" | "feature" | "test_fix" | "review">("");
   const [verificationCommand, setVerificationCommand] = useState("");
   const [browserVerificationUrl, setBrowserVerificationUrl] = useState("");
-  const [result, setResult] = useState<any>(null);
-  const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
-  const [timeline, setTimeline] = useState<any[]>([]);
-  const [attempts, setAttempts] = useState<any[]>([]);
+  const [result, setResult] = useState<PlanResponse | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
+  const [timeline, setTimeline] = useState<SessionTimelineEvent[]>([]);
+  const [attempts, setAttempts] = useState<SessionAttempt[]>([]);
   const [resumeMessage, setResumeMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
@@ -38,21 +191,16 @@ export default function App() {
         workflowProfile: workflowProfile || undefined,
         entryFile: entryFile || undefined,
         verificationCommand: verificationCommand || undefined,
-        browserVerification: browserVerificationUrl
-          ? {
-              url: browserVerificationUrl
-            }
-          : undefined
+        browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
       });
       setResult(res);
       if (res.sessionId) {
         setSessionId(res.sessionId);
       }
-      if (res.pendingApproval) {
-        setPendingApprovals([res.pendingApproval]);
-      }
+      setPendingApprovals(res.pendingApproval ? [res.pendingApproval] : []);
       setTimeline(res.recentHistory?.timeline ?? []);
       setAttempts(res.recentHistory?.attempts ?? []);
+      setResumeMessage("");
     } finally {
       setLoading(false);
     }
@@ -105,11 +253,7 @@ export default function App() {
     }
     const resumed = await resumeSession(sessionId, {
       verificationCommand: verificationCommand || undefined,
-      browserVerification: browserVerificationUrl
-        ? {
-            url: browserVerificationUrl
-          }
-        : undefined
+      browserVerification: browserVerificationUrl ? { url: browserVerificationUrl } : undefined
     });
     setResumeMessage(resumed.message);
     if (resumed.latestResult) {
@@ -144,7 +288,7 @@ export default function App() {
     if (response.latestResult) {
       setResult(response.latestResult);
     }
-    setPendingApprovals(response.pendingApprovals as any[]);
+    setPendingApprovals(response.pendingApprovals as PendingApproval[]);
     setTimeline(response.recentHistory?.timeline ?? []);
     setAttempts(response.recentHistory?.attempts ?? []);
     await refreshHistory();
@@ -159,387 +303,408 @@ export default function App() {
     if (response.latestResult) {
       setResult(response.latestResult);
     }
-    setPendingApprovals(response.pendingApprovals as any[]);
+    setPendingApprovals(response.pendingApprovals as PendingApproval[]);
     setTimeline(response.recentHistory?.timeline ?? []);
     setAttempts(response.recentHistory?.attempts ?? []);
     await refreshHistory();
   }
 
+  const summaryCards = buildSummaryCards(result, pendingApprovals, attempts, timeline);
+  const verificationSummary = buildVerificationSummary(result);
+  const applySummary = buildApplySummary(result, pendingApprovals);
+  const historySummary = buildHistorySummary(attempts, timeline);
+  const timelineStory = buildTimelineStory(timeline);
+
   return (
-    <div style={{ padding: 24, fontFamily: "sans-serif", maxWidth: 1000 }}>
-      <h1>Synthex Debugger</h1>
-      <form onSubmit={onSubmit} style={{ display: "grid", gap: 12, marginBottom: 24 }}>
-        <input value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="Session ID (optional)" />
-        <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Repo path" />
-        <input value={entryFile} onChange={(e) => setEntryFile(e.target.value)} placeholder="Entry file (optional)" />
-        <textarea value={task} onChange={(e) => setTask(e.target.value)} placeholder="Task" rows={6} />
-        <select value={workflowProfile} onChange={(e) => setWorkflowProfile(e.target.value as any)}>
-          <option value="">Workflow Profile: Auto</option>
-          <option value="investigation">investigation</option>
-          <option value="bugfix">bugfix</option>
-          <option value="refactor">refactor</option>
-          <option value="feature">feature</option>
-          <option value="test_fix">test_fix</option>
-          <option value="review">review</option>
-        </select>
-        <input
-          value={verificationCommand}
-          onChange={(e) => setVerificationCommand(e.target.value)}
-          placeholder="Verification command (optional, e.g. pnpm -w typecheck)"
-        />
-        <input
-          value={browserVerificationUrl}
-          onChange={(e) => setBrowserVerificationUrl(e.target.value)}
-          placeholder="Browser verification URL (optional, localhost only)"
-        />
-        <button type="submit" disabled={loading}>{loading ? "Running..." : "Run"}</button>
-      </form>
+    <div style={pageStyle}>
+      <div style={{ maxWidth: 1200, margin: "0 auto", display: "grid", gap: 24 }}>
+        <header style={{ display: "grid", gap: 8 }}>
+          <p style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: "#64748b" }}>
+            Synthex v1 Debugger
+          </p>
+          <h1 style={{ margin: 0, fontSize: 36 }}>Debugger, History, and Verification</h1>
+          <p style={{ ...mutedTextStyle, maxWidth: 780 }}>
+            A compact view over workflow decisions, verification, apply/remediation state, and session history.
+            Human-readable summaries come first, with raw detail available where you need it.
+          </p>
+        </header>
 
-      {sessionId && (
-        <section style={{ marginBottom: 24 }}>
-          <h2>Session</h2>
-          <pre>{sessionId}</pre>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" onClick={refreshApprovals}>Refresh Approvals</button>
-            <button type="button" onClick={refreshHistory}>Refresh History</button>
-            <button type="button" onClick={onResume}>Resume Session</button>
-            {result?.rePreviewAvailable && (
-              <button type="button" onClick={onRePreviewUnresolved}>Re-preview Unresolved Files</button>
-            )}
-          </div>
-          {resumeMessage && <pre>{resumeMessage}</pre>}
-        </section>
-      )}
-
-      {pendingApprovals.length > 0 && (
-        <section style={{ marginBottom: 24 }}>
-          <h2>Pending Approvals</h2>
-          <pre>{JSON.stringify(pendingApprovals, null, 2)}</pre>
-          {pendingApprovals.map((approval) => (
-            <p key={`${approval.id}-scope`}>
-              <strong>Scope:</strong> {approval.patchFileCount ?? approval.targetFilePaths?.length ?? 1} file(s)
-              {" · "}
-              <strong>Kind:</strong> {approval.scope ?? "session_patch"}
-            </p>
-          ))}
-          {pendingApprovals.map((approval) => (
-            <div key={approval.id} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-              <button type="button" onClick={() => onDecision(approval.id, "approve")}>Approve</button>
-              <button type="button" onClick={() => onDecision(approval.id, "deny")}>Deny</button>
-              <button type="button" onClick={() => onDecision(approval.id, "cancel")}>Cancel</button>
+        <Section title="Run a Session" subtitle="Start a new task or continue an existing session from the same debugger surface.">
+          <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
+            <input value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="Session ID (optional)" />
+            <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Repo path" />
+            <input value={entryFile} onChange={(e) => setEntryFile(e.target.value)} placeholder="Entry file (optional)" />
+            <textarea value={task} onChange={(e) => setTask(e.target.value)} placeholder="Task" rows={5} />
+            <select value={workflowProfile} onChange={(e) => setWorkflowProfile(e.target.value as typeof workflowProfile)}>
+              <option value="">Workflow Profile: Auto</option>
+              <option value="investigation">investigation</option>
+              <option value="bugfix">bugfix</option>
+              <option value="refactor">refactor</option>
+              <option value="feature">feature</option>
+              <option value="test_fix">test_fix</option>
+              <option value="review">review</option>
+            </select>
+            <input
+              value={verificationCommand}
+              onChange={(e) => setVerificationCommand(e.target.value)}
+              placeholder="Verification command (optional)"
+            />
+            <input
+              value={browserVerificationUrl}
+              onChange={(e) => setBrowserVerificationUrl(e.target.value)}
+              placeholder="Browser verification URL (optional, localhost only)"
+            />
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button type="submit" disabled={loading}>{loading ? "Running..." : "Run"}</button>
+              {sessionId && <button type="button" onClick={refreshLatestResult}>Refresh Latest Result</button>}
             </div>
-          ))}
-        </section>
-      )}
+          </form>
+        </Section>
 
-      {result && (
-        <div style={{ display: "grid", gap: 24 }}>
-          <section>
-            <h2>Recent Attempts</h2>
-            {attempts.length === 0
-              ? <p>No attempts recorded yet.</p>
-              : (
-                <div style={{ display: "grid", gap: 12 }}>
-                  {attempts.slice().reverse().map((attempt) => (
-                    <div key={attempt.id} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
-                      <p><strong>Attempt #{attempt.attemptNumber}</strong> · {attempt.status}</p>
-                      <p><strong>Trigger:</strong> {attempt.trigger}</p>
-                      <p><strong>Reason:</strong> {attempt.reason}</p>
-                      <p><strong>Outcome:</strong> {attempt.outcome}</p>
-                      <p><strong>Refinement:</strong> {attempt.refinementSummary ?? "none"}</p>
-                      <p><strong>Refinement Input:</strong> {attempt.refinementInputSummary ?? "none"}</p>
-                      <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
-                      <p><strong>Remediation:</strong> {attempt.remediationSummary ?? "none"}</p>
-                      <p><strong>Re-preview:</strong> {attempt.rePreviewSummary ?? "none"}</p>
-                      <p><strong>Verification Hints:</strong> {attempt.remediationVerificationHintSummary ?? "none"}</p>
-                      <p><strong>Remediation Verification:</strong> {attempt.remediationVerificationSummary ?? "none"}</p>
-                      {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
-                      <p><strong>Started:</strong> {attempt.startedAt}</p>
-                      <p><strong>Updated:</strong> {attempt.updatedAt}</p>
-                      {attempt.completedAt && <p><strong>Completed:</strong> {attempt.completedAt}</p>}
-                      <p><strong>Events:</strong> {attempt.eventIds.length} · <strong>Trace refs:</strong> {attempt.traceIds.join(", ") || "none"}</p>
-                    </div>
-                  ))}
+        {sessionId && (
+          <Section title="Session" subtitle="Current session reference, quick actions, and the latest status message.">
+            <div style={{ display: "grid", gap: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <div style={{ display: "grid", gap: 4 }}>
+                  <p style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#64748b" }}>Session ID</p>
+                  <code style={{ fontSize: 14 }}>{sessionId}</code>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" onClick={() => copyText(sessionId)}>Copy Session ID</button>
+                  <button type="button" onClick={refreshApprovals}>Refresh Approvals</button>
+                  <button type="button" onClick={refreshHistory}>Refresh History</button>
+                  <button type="button" onClick={onResume}>Resume Session</button>
+                  {result?.rePreviewAvailable && (
+                    <button type="button" onClick={onRePreviewUnresolved}>Re-preview Unresolved Files</button>
+                  )}
+                </div>
+              </div>
+              {resumeMessage && (
+                <div style={{ ...cardStyle, padding: 14, background: "#f8fbff" }}>
+                  <p style={{ margin: 0, fontWeight: 700 }}>Latest action</p>
+                  <p style={{ ...mutedTextStyle, marginTop: 6 }}>{resumeMessage}</p>
                 </div>
               )}
-          </section>
+            </div>
+          </Section>
+        )}
 
-          <section>
-            <h2>Timeline</h2>
-            {timeline.length === 0
-              ? <p>No timeline events recorded yet.</p>
-              : (
+        {result && (
+          <>
+            <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              {summaryCards.map((card) => (
+                <SummaryCard key={card.label} {...card} />
+              ))}
+            </div>
+
+            {pendingApprovals.length > 0 && (
+              <Section title="Pending Approvals" subtitle="Approval scopes are shown compactly first, with raw detail hidden behind expanders.">
                 <div style={{ display: "grid", gap: 12 }}>
-                  {timeline.slice().reverse().map((event) => (
-                    <div key={event.id} style={{ borderLeft: "4px solid #333", padding: "8px 12px", background: "#fafafa" }}>
-                      <p><strong>{event.type}</strong> · {event.timestamp}</p>
-                      <p>{event.summary}</p>
-                      <p><strong>Attempt:</strong> {event.attemptNumber ?? "n/a"}</p>
-                      <p><strong>Trace refs:</strong> {event.traceIds.join(", ") || "none"}</p>
-                      {Object.keys(event.payload ?? {}).length > 0 && (
-                        <pre>{JSON.stringify(event.payload, null, 2)}</pre>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-          </section>
-
-          <section>
-            <h2>Classification</h2>
-            <pre>{JSON.stringify(result.classification, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Prompt Shape</h2>
-            <pre>{JSON.stringify(result.promptShape, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Control Model</h2>
-            <p><strong>Selected Workflow:</strong> {result.controlModel?.selectedWorkflow ?? "n/a"}</p>
-            <p><strong>Autonomy Summary:</strong> {result.controlModel?.autonomyHints?.summary ?? "No autonomy summary."}</p>
-            <p><strong>Context Pruning:</strong> {result.controlModel?.contextPruning?.summary ?? "No context pruning summary."}</p>
-            <p><strong>Retry Summary:</strong> {result.controlModel?.retryStrategy?.summary ?? "No retry strategy."}</p>
-            <p><strong>Refinement Decision:</strong> {result.controlModel?.refinementDecision?.summary ?? "No refinement decision."}</p>
-            <p><strong>Refinement Input:</strong> {result.controlModel?.targetedRefinement?.refinementInputSummary ?? "No targeted refinement input."}</p>
-            <p><strong>Localization:</strong> {result.controlModel?.targetedRefinement?.localizationSummary ?? "No precision localization summary."}</p>
-            <p><strong>Refinement Context:</strong> {result.controlModel?.targetedRefinement?.refinementContextSummary ?? "No targeted refinement context."}</p>
-            <p><strong>Escalation Decision:</strong> {result.controlModel?.escalationDecision?.summary ?? "No escalation decision."}</p>
-            <p><strong>Refinement Attempted:</strong> {result.refinementAttempted ? "yes" : "no"}</p>
-            <p><strong>More Action Blocked:</strong> {result.moreActionBlocked ? "yes" : "no"}</p>
-            <p><strong>Selected Verification Signals:</strong> {result.selectedVerificationSignals?.join(" | ") || "none"}</p>
-            <p><strong>Implicated Files:</strong> {result.implicatedFiles?.join(", ") || "none"}</p>
-            {result.localizedTargets?.length > 0 && (
-              <div>
-                <strong>Localized Targets</strong>
-                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                  {result.localizedTargets.map((item: any, index: number) => (
-                    <div key={`${item.filePath}-${item.startLine}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.filePath}</strong> · {item.startLine ?? "?"}-{item.endLine ?? item.startLine ?? "?"}{item.approximate ? " approx" : ""}</p>
-                      <p>{item.summary}</p>
-                      <p><strong>Confidence:</strong> {item.confidence}</p>
-                      <pre>{item.snippet}</pre>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {result.evidenceToSnippetLinks?.length > 0 && (
-              <div>
-                <strong>Evidence Links</strong>
-                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                  {result.evidenceToSnippetLinks.map((item: any, index: number) => (
-                    <div key={`${item.evidenceKind}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.evidenceKind}</strong> → {item.filePath}:{item.startLine ?? "?"}-{item.endLine ?? item.startLine ?? "?"}</p>
-                      <p>{item.summary}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {result.selectedEvidence?.length > 0 && (
-              <div>
-                <strong>Selected Evidence</strong>
-                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                  {result.selectedEvidence.map((item: any, index: number) => (
-                    <div key={`${item.kind}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.kind}</strong> · {item.source}</p>
-                      <p>{item.summary}</p>
-                      <p><strong>Files:</strong> {item.filePaths?.join(", ") || "none"}</p>
-                      <p><strong>Trace refs:</strong> {item.traceIds?.join(", ") || "none"}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <pre>{JSON.stringify(result.controlModel, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Plan</h2>
-            <pre>{JSON.stringify(result.plan, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Patch Preview</h2>
-            <pre>{JSON.stringify(result.patchPreview, null, 2)}</pre>
-            {result.patchPreview?.filePatches?.length > 0 && (
-              <div>
-                <strong>Preview Files</strong>
-                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                  {result.patchPreview.filePatches.map((item: any, index: number) => (
-                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.filePath}</strong> · confidence {item.confidence}</p>
-                      <p>{item.rationale}</p>
-                      <p><strong>Before</strong></p>
-                      <pre>{item.beforeSnippet}</pre>
-                      <p><strong>After</strong></p>
-                      <pre>{item.afterSnippet}</pre>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section>
-            <h2>Apply Result</h2>
-            {result.patchApplyResult
-              ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  <p><strong>Summary:</strong> {result.patchApplyResult.summary}</p>
-                  <p><strong>Applied:</strong> {result.patchApplyResult.filesApplied.join(", ") || "none"}</p>
-                  <p><strong>Skipped:</strong> {result.patchApplyResult.filesSkipped.join(", ") || "none"}</p>
-                  {result.patchApplyResult.results.map((item: any, index: number) => (
-                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.filePath}</strong> · {item.status}</p>
-                      <p>{item.reason}</p>
-                      <p><strong>Matches:</strong> {item.matchCount ?? "n/a"} · <strong>Confidence:</strong> {item.confidence}</p>
-                    </div>
-                  ))}
-                </div>
-              )
-              : <p>No apply result recorded yet.</p>}
-          </section>
-
-          <section>
-            <h2>Remediation</h2>
-            {result.remediation
-              ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  <p><strong>Summary:</strong> {result.remediation.summary}</p>
-                  <p><strong>Applied Successfully:</strong> {result.remediation.filesApplied.join(", ") || "none"}</p>
-                  <p><strong>Still Needing Attention:</strong> {result.remediation.unresolvedFiles.join(", ") || "none"}</p>
-                  <p><strong>Focused Re-preview:</strong> {result.remediation.rePreviewAvailable ? "available" : "not available"}</p>
-                  <p><strong>Re-preview Reason:</strong> {result.remediation.rePreviewReason ?? "none"}</p>
-                  {result.remediation.remediationFiles.map((item: any, index: number) => (
-                    <div key={`${item.filePath}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
-                      <p><strong>{item.filePath}</strong> · {item.conflictKind ?? "skipped"}</p>
-                      <p><strong>Reason:</strong> {item.refusalReason}</p>
-                      <p><strong>Explanation:</strong> {item.explanation}</p>
-                      <p><strong>Next Step:</strong> {item.suggestedNextStep}</p>
-                      <p><strong>Re-preview Allowed:</strong> {item.rePreviewAllowed ? "yes" : "no"}</p>
-                      <p><strong>Focused Patch:</strong> {item.followUp?.sourcePatch ? "available" : "missing"}</p>
-                      <p><strong>Approval State:</strong> {item.followUp?.approval?.status ?? "unknown"}</p>
-                      <p><strong>Approval Summary:</strong> {item.followUp?.approval?.summary ?? "none"}</p>
-                      <p><strong>Second Apply Allowed:</strong> {item.followUp?.secondApplyAllowed ? "yes" : "no"}</p>
-                      <p><strong>Resolved:</strong> {item.followUp?.resolved ? "yes" : "no"}</p>
-                      <p><strong>Follow-up Rationale:</strong> {item.followUp?.rationale ?? "none"}</p>
-                      {item.evidenceSummary && <p><strong>Evidence:</strong> {item.evidenceSummary}</p>}
-                      {item.followUp?.sourcePatch && (
-                        <div>
-                          <p><strong>Focused Patch Preview</strong></p>
-                          <pre>{JSON.stringify(item.followUp.sourcePatch, null, 2)}</pre>
+                  {pendingApprovals.map((approval) => (
+                    <div key={approval.id} style={{ ...cardStyle, padding: 14, display: "grid", gap: 10 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <StatusPill label={approval.status} tone={toneForStatus(approval.status)} />
+                          <StatusPill label={approval.scope ?? "session_patch"} tone="info" />
+                          <span style={{ fontWeight: 700 }}>{approval.patchFileCount ?? 1} file(s)</span>
                         </div>
-                      )}
-                      {item.followUp?.applyOutcome && (
-                        <div>
-                          <p><strong>Second Apply Outcome:</strong> {item.followUp.applyOutcome.summary}</p>
-                          <pre>{JSON.stringify(item.followUp.applyOutcome, null, 2)}</pre>
-                        </div>
-                      )}
-                      {item.followUp?.verification && (
-                        <div>
-                          <p><strong>Focused Re-Verification:</strong> {item.followUp.verification.summary}</p>
-                          <p><strong>Status:</strong> {item.followUp.verification.status}</p>
-                          <p><strong>Selected Mode:</strong> {item.followUp.verification.selectedMode}</p>
-                          <p><strong>Modes:</strong> {item.followUp.verification.modesUsed.join(", ") || "none"}</p>
-                          <p><strong>Resolved:</strong> {item.followUp.verification.resolved ? "yes" : "no"}</p>
-                          <p><strong>Verification Hint Summary:</strong> {item.followUp.verification.verificationHintSummary ?? "none"}</p>
-                          <p><strong>Selection Reason:</strong> {item.followUp.verification.selectionReason ?? "none"}</p>
-                          {item.followUp.verification.selectedVerificationHints && (
-                            <div>
-                              <p><strong>Selected Verification Hints</strong></p>
-                              <p><strong>Workspace Scope:</strong> {item.followUp.verification.selectedVerificationHints.workspaceScope ?? "none"}</p>
-                              <p><strong>Language:</strong> {item.followUp.verification.selectedVerificationHints.fileLanguage}</p>
-                              <p><strong>Suggested Modes:</strong> {item.followUp.verification.selectedVerificationHints.suggestedModes.join(", ") || "none"}</p>
-                              <p><strong>UI Preference:</strong> {item.followUp.verification.selectedVerificationHints.uiVerificationPreference}</p>
-                              <p><strong>Selected Terminal Command:</strong> {item.followUp.verification.selectedVerificationHints.selectedTerminalCommand ?? "none"}</p>
-                              <p><strong>Typecheck Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyTypecheckCommand ?? "none"}</p>
-                              <p><strong>Lint Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyLintCommand ?? "none"}</p>
-                              <p><strong>Test Hint:</strong> {item.followUp.verification.selectedVerificationHints.likelyTestCommand ?? "none"}</p>
-                              <p><strong>Related Files:</strong> {item.followUp.verification.selectedVerificationHints.relatedFiles.join(", ") || "none"}</p>
-                              <p><strong>Confidence:</strong> {item.followUp.verification.selectedVerificationHints.confidence}</p>
+                        <code style={{ fontSize: 12 }}>{approval.id}</code>
+                      </div>
+                      <p style={{ margin: 0 }}>{approval.reason}</p>
+                      <p style={mutedTextStyle}><strong>Primary target:</strong> {compactPath(approval.targetFilePath)}</p>
+                      <p style={mutedTextStyle}><strong>Files:</strong> {safeList(approval.targetFilePaths ?? [approval.targetFilePath])}</p>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button type="button" onClick={() => onDecision(approval.id, "approve")}>Approve</button>
+                        <button type="button" onClick={() => onDecision(approval.id, "deny")}>Deny</button>
+                        <button type="button" onClick={() => onDecision(approval.id, "cancel")}>Cancel</button>
+                      </div>
+                      <RawDetails label="Raw approval detail" data={approval} />
+                    </div>
+                  ))}
+                </div>
+              </Section>
+            )}
+
+            <Section title="Workflow and Control Model" subtitle="Workflow/profile, orchestration decisions, and why the current bounded path was chosen.">
+              <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Workflow Profile</h3>
+                    <StatusPill label={result.workflowProfile?.name ?? "unknown"} tone="info" />
+                  </div>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Autonomy" value={result.workflowProfile?.autonomyLevel ?? "unknown"} />
+                    <KeyValue label="Apply Mode" value={result.workflowProfile?.applyMode?.replace("_", " ") ?? "unknown"} />
+                    <KeyValue label="Execution Budget" value={`${result.workflowProfile?.executionBudget.maxSteps ?? 0} steps · grep ${result.workflowProfile?.executionBudget.allowGrep ? "on" : "off"} · extra reads ${result.workflowProfile?.executionBudget.allowExtraFileRead ? "on" : "off"}`} />
+                    <KeyValue label="Reason" value={result.workflowProfile?.reasons?.[0] ?? "No workflow reason recorded."} />
+                  </div>
+                </div>
+
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Control Model Decisions</h3>
+                    <StatusPill label={result.controlModel?.selectedWorkflow ?? "n/a"} tone="neutral" />
+                  </div>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Autonomy Summary" value={result.controlModel?.autonomyHints?.summary ?? "No autonomy summary."} />
+                    <KeyValue label="Context Pruning" value={result.controlModel?.contextPruning?.summary ?? "No context pruning summary."} />
+                    <KeyValue label="Retry Strategy" value={result.controlModel?.retryStrategy?.summary ?? "No retry strategy recorded."} />
+                    <KeyValue label="Refinement" value={result.controlModel?.refinementDecision?.summary ?? "No refinement decision recorded."} />
+                    <KeyValue label="Escalation" value={result.controlModel?.escalationDecision?.summary ?? "No escalation decision recorded."} />
+                  </div>
+                </div>
+
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Task Shape</h3>
+                    <StatusPill label={result.classification?.workflow ?? "n/a"} tone="info" />
+                  </div>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Classification" value={result.classification?.rationale ?? "No classification rationale."} />
+                    <KeyValue label="Prompt Shape" value={result.promptShape?.rewrittenTask ?? "No rewritten task available."} />
+                    <KeyValue label="Suggested Tools" value={result.promptShape?.suggestedTools?.join(", ") || "none"} />
+                    <KeyValue label="Likely Targets" value={safeList(result.promptShape?.likelyTargets)} />
+                  </div>
+                </div>
+              </div>
+              <RawDetails label="Raw workflow + control detail" data={{
+                classification: result.classification,
+                promptShape: result.promptShape,
+                controlModel: result.controlModel,
+                plan: result.plan
+              }} />
+            </Section>
+
+            <Section title="Verification Summary" subtitle="What verification mode ran, why that mode was chosen, what evidence mattered, and whether more action is blocked.">
+              <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Unified Verification</h3>
+                    <StatusPill label={verificationSummary.status} tone={verificationSummary.tone} />
+                  </div>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Selected Mode" value={verificationSummary.selectedMode} />
+                    <KeyValue label="Summary" value={verificationSummary.summary} />
+                    <KeyValue label="Why This Mode" value={verificationSummary.rationale} />
+                    <KeyValue label="Evidence" value={verificationSummary.evidence} />
+                    <KeyValue label="More Action Blocked" value={result.moreActionBlocked ? "yes" : "no"} />
+                  </div>
+                </div>
+
+                <div style={cardStyle}>
+                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Terminal / Browser Status</h3>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Terminal" value={result.unifiedVerification?.terminal ? `${result.unifiedVerification.terminal.status} · ${result.unifiedVerification.terminal.summary}` : "No terminal record"} />
+                    <KeyValue label="Browser" value={result.unifiedVerification?.browser ? `${result.unifiedVerification.browser.status} · ${result.unifiedVerification.browser.summary}` : "No browser record"} />
+                    <KeyValue label="Policy" value={result.unifiedVerification?.policyDecision?.reasons?.[0] ?? "No policy reason recorded."} />
+                    <KeyValue label="Signals" value={result.selectedVerificationSignals?.join(" | ") || "none"} />
+                  </div>
+                </div>
+
+                <div style={cardStyle}>
+                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Focused Remediation Verification</h3>
+                  {result.remediation?.remediationFiles.some((item) => item.followUp.verification)
+                    ? (
+                      <div style={{ display: "grid", gap: 12 }}>
+                        {result.remediation.remediationFiles
+                          .filter((item) => item.followUp.verification)
+                          .map((item) => (
+                            <div key={`${item.filePath}-verification`} style={{ border: "1px solid #dbe5f0", borderRadius: 12, padding: 12 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                                <strong>{compactPath(item.filePath)}</strong>
+                                <StatusPill label={item.followUp.verification?.status ?? "unknown"} tone={toneForStatus(item.followUp.verification?.status ?? "unknown")} />
+                              </div>
+                              <p style={{ marginBottom: 0 }}>{item.followUp.verification?.summary}</p>
+                              <p style={mutedTextStyle}><strong>Mode:</strong> {item.followUp.verification?.selectedMode ?? "unknown"} · <strong>Resolved:</strong> {item.followUp.verification?.resolved ? "yes" : "no"}</p>
+                              <p style={mutedTextStyle}><strong>Hint Summary:</strong> {item.followUp.verification?.verificationHintSummary ?? "none"}</p>
+                              <p style={mutedTextStyle}><strong>Why:</strong> {item.followUp.verification?.selectionReason ?? "none"}</p>
+                              <p style={mutedTextStyle}><strong>Evidence:</strong> {item.followUp.verification?.evidenceSummary ?? "none"}</p>
+                              {item.followUp.verification?.selectedVerificationHints && (
+                                <p style={mutedTextStyle}>
+                                  <strong>Hints:</strong> workspace {item.followUp.verification.selectedVerificationHints.workspaceScope ?? "none"} · language {item.followUp.verification.selectedVerificationHints.fileLanguage} · related {safeList(item.followUp.verification.selectedVerificationHints.relatedFiles)}
+                                </p>
+                              )}
+                              <RawDetails label={`Raw verification detail for ${compactPath(item.filePath)}`} data={item.followUp.verification} />
                             </div>
-                          )}
-                          {item.followUp.verification.evidenceSummary && (
-                            <p><strong>Verification Evidence:</strong> {item.followUp.verification.evidenceSummary}</p>
-                          )}
-                          <pre>{JSON.stringify(item.followUp.verification, null, 2)}</pre>
+                          ))}
+                      </div>
+                    )
+                    : <p style={mutedTextStyle}>No file-scoped remediation verification has been recorded yet.</p>}
+                </div>
+              </div>
+              <RawDetails label="Raw verification detail" data={{
+                unifiedVerification: result.unifiedVerification,
+                terminalVerification: result.verificationResult,
+                browserVerification: result.browserVerificationResult
+              }} />
+            </Section>
+
+            <Section title="Apply and Remediation" subtitle="Make it obvious what succeeded, what failed, what still needs attention, and whether the issue is resolved now.">
+              <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Apply Summary</h3>
+                    <StatusPill label={applySummary.status} tone={applySummary.tone} />
+                  </div>
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <KeyValue label="Summary" value={applySummary.summary} />
+                    <KeyValue label="Applied" value={String(applySummary.appliedCount)} />
+                    <KeyValue label="Unresolved" value={String(applySummary.unresolvedCount)} />
+                    <KeyValue label="Resolved Remediation" value={String(applySummary.resolvedCount)} />
+                    <KeyValue label="Next Action" value={applySummary.nextAction} />
+                  </div>
+                </div>
+
+                <div style={cardStyle}>
+                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Focused Re-preview</h3>
+                  {result.rePreviewResult
+                    ? (
+                      <div style={{ display: "grid", gap: 12 }}>
+                        <KeyValue label="Summary" value={result.rePreviewResult.summary} />
+                        <KeyValue label="Targets" value={safeList(result.rePreviewResult.targetFilePaths)} />
+                        <KeyValue label="Patch Entries" value={String(result.rePreviewResult.patchPreview.filePatches?.length ?? 0)} />
+                      </div>
+                    )
+                    : <p style={mutedTextStyle}>No focused re-preview has been generated for this session.</p>}
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
+                {result.remediation
+                  ? result.remediation.remediationFiles.map((item) => (
+                    <div key={item.filePath} style={{ ...cardStyle, padding: 16, display: "grid", gap: 10 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <strong>{compactPath(item.filePath)}</strong>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <StatusPill label={item.followUp.resolved ? "resolved" : "needs attention"} tone={item.followUp.resolved ? "success" : "warning"} />
+                          <StatusPill label={item.conflictKind ?? "skipped"} tone={item.conflictKind ? "warning" : "neutral"} />
                         </div>
-                      )}
-                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                        {item.followUp?.approval?.status === "not_requested" && item.followUp?.approval?.allowed && (
+                      </div>
+                      <p style={{ margin: 0 }}>{item.explanation}</p>
+                      <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+                        <KeyValue label="Refusal Reason" value={item.refusalReason} />
+                        <KeyValue label="Suggested Next Step" value={item.suggestedNextStep} />
+                        <KeyValue label="Approval State" value={item.followUp.approval.summary} />
+                        <KeyValue label="Second Apply" value={item.followUp.applyOutcome?.summary ?? "Not attempted"} />
+                      </div>
+                      {item.evidenceSummary && <p style={mutedTextStyle}><strong>Evidence:</strong> {item.evidenceSummary}</p>}
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        {item.followUp.approval.status === "not_requested" && item.followUp.approval.allowed && (
                           <button type="button" onClick={() => onRequestRemediationApproval(item.filePath)}>
                             Request File Approval
                           </button>
                         )}
-                        {item.followUp?.secondApplyAllowed && (
+                        {item.followUp.secondApplyAllowed && (
                           <button type="button" onClick={() => onApplyRemediationFile(item.filePath)}>
                             Apply Focused File
                           </button>
                         )}
                       </div>
+                      {item.followUp.sourcePatch && (
+                        <RawDetails label={`Focused patch for ${compactPath(item.filePath)}`} data={item.followUp.sourcePatch} />
+                      )}
+                      {item.followUp.applyOutcome && (
+                        <RawDetails label={`Second apply detail for ${compactPath(item.filePath)}`} data={item.followUp.applyOutcome} />
+                      )}
+                    </div>
+                  ))
+                  : <p style={mutedTextStyle}>No remediation guidance recorded. This usually means apply either has not run yet or finished cleanly.</p>}
+              </div>
+
+              <RawDetails label="Raw apply + remediation detail" data={{
+                patchApplyResult: result.patchApplyResult,
+                remediation: result.remediation,
+                rePreviewResult: result.rePreviewResult
+              }} />
+            </Section>
+
+            <Section title="Timeline and History" subtitle="A bounded story of what happened first, where approvals happened, and where verification/remediation changed course.">
+              <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+                <SummaryCard label="Attempts" value={String(historySummary.attemptCount)} detail={historySummary.latestAttempt} tone="neutral" />
+                <SummaryCard label="Timeline Events" value={String(historySummary.timelineCount)} detail={historySummary.latestEvent} tone="neutral" />
+                <SummaryCard label="Approvals" value={String(historySummary.approvalCount)} detail="Approval request/decision events" tone={historySummary.approvalCount > 0 ? "info" : "neutral"} />
+                <SummaryCard label="Remediations" value={String(historySummary.remediationCount)} detail="Re-preview, remediation, and second-apply events" tone={historySummary.remediationCount > 0 ? "warning" : "neutral"} />
+                <SummaryCard label="Verification Events" value={String(historySummary.verificationCount)} detail="Terminal, browser, and aggregate verification events" tone={historySummary.verificationCount > 0 ? "info" : "neutral"} />
+              </div>
+
+              <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
+                {attempts.length === 0
+                  ? <p style={mutedTextStyle}>No attempts recorded yet.</p>
+                  : attempts.slice().reverse().map((attempt) => (
+                    <div key={attempt.id} style={{ ...cardStyle, padding: 14, display: "grid", gap: 10 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <StatusPill label={attempt.status} tone={toneForStatus(attempt.status)} />
+                          <strong>Attempt {attempt.attemptNumber}</strong>
+                        </div>
+                        <span style={{ color: "#64748b", fontSize: 13 }}>{attempt.trigger}</span>
+                      </div>
+                      <p style={{ margin: 0 }}>{attempt.outcome}</p>
+                      <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+                        <KeyValue label="Reason" value={attempt.reason} />
+                        <KeyValue label="Refinement" value={attempt.refinementSummary ?? "none"} />
+                        <KeyValue label="Remediation" value={attempt.remediationSummary ?? "none"} />
+                        <KeyValue label="Verification" value={attempt.remediationVerificationSummary ?? "none"} />
+                      </div>
+                      {attempt.blockedReason && <p style={mutedTextStyle}><strong>Blocked:</strong> {attempt.blockedReason}</p>}
+                      <details>
+                        <summary style={{ cursor: "pointer", fontWeight: 700 }}>Attempt detail</summary>
+                        <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                          <p style={mutedTextStyle}><strong>Started:</strong> {attempt.startedAt}</p>
+                          <p style={mutedTextStyle}><strong>Updated:</strong> {attempt.updatedAt}</p>
+                          {attempt.completedAt && <p style={mutedTextStyle}><strong>Completed:</strong> {attempt.completedAt}</p>}
+                          <p style={mutedTextStyle}><strong>Event IDs:</strong> {attempt.eventIds.join(", ") || "none"}</p>
+                          <p style={mutedTextStyle}><strong>Trace refs:</strong> {attempt.traceIds.join(", ") || "none"}</p>
+                        </div>
+                      </details>
                     </div>
                   ))}
-                </div>
-              )
-              : <p>No remediation guidance recorded.</p>}
-          </section>
+              </div>
 
-          <section>
-            <h2>Focused Re-preview</h2>
-            {result.rePreviewResult
-              ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  <p><strong>Summary:</strong> {result.rePreviewResult.summary}</p>
-                  <p><strong>Targets:</strong> {result.rePreviewResult.targetFilePaths.join(", ") || "none"}</p>
-                  <pre>{JSON.stringify(result.rePreviewResult.patchPreview, null, 2)}</pre>
-                </div>
-              )
-              : <p>No focused re-preview recorded yet.</p>}
-          </section>
+              <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
+                {timelineStory.length === 0
+                  ? <p style={mutedTextStyle}>No timeline events recorded yet.</p>
+                  : timelineStory.map((event, index) => (
+                    <div key={event.id} style={{ display: "grid", gap: 10, gridTemplateColumns: "24px 1fr" }}>
+                      <div style={{ display: "grid", justifyItems: "center" }}>
+                        <div style={{ width: 12, height: 12, borderRadius: 999, background: tonePalette(toneForStatus(event.category)).border, marginTop: 8 }} />
+                        {index < timelineStory.length - 1 && <div style={{ width: 2, minHeight: 48, background: "#dbe5f0", marginTop: 6 }} />}
+                      </div>
+                      <div style={{ ...cardStyle, padding: 14, display: "grid", gap: 8 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                            <StatusPill label={event.category} tone={toneForStatus(event.category)} />
+                            <strong style={{ textTransform: "capitalize" }}>{event.title}</strong>
+                          </div>
+                          <span style={{ color: "#64748b", fontSize: 13 }}>{event.timestamp}</span>
+                        </div>
+                        <p style={{ margin: 0 }}>{event.summary}</p>
+                        <p style={mutedTextStyle}><strong>{event.attemptLabel}</strong>{event.files.length > 0 ? ` · files: ${event.files.join(", ")}` : ""}</p>
+                        <details>
+                          <summary style={{ cursor: "pointer", fontWeight: 700 }}>Event detail</summary>
+                          <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                            <p style={mutedTextStyle}><strong>Trace refs:</strong> {event.traceIds.join(", ") || "none"}</p>
+                            {Object.keys(event.payload).length > 0 && <pre style={rawPreStyle}>{JSON.stringify(event.payload, null, 2)}</pre>}
+                          </div>
+                        </details>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </Section>
 
-          <section>
-            <h2>Verification Result</h2>
-            <pre>{JSON.stringify(result.verificationResult, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Browser Verification Result</h2>
-            <pre>{JSON.stringify(result.browserVerificationResult, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Workflow Profile</h2>
-            <pre>{JSON.stringify(result.workflowProfile, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Unified Verification</h2>
-            <p><strong>Status:</strong> {result.unifiedVerification?.overallStatus ?? "not_run"}</p>
-            <p><strong>Decision:</strong> {result.unifiedVerification?.verificationDecision ?? "not_run"}</p>
-            <p><strong>Summary:</strong> {result.unifiedVerification?.summary ?? "No unified verification available."}</p>
-            <pre>{JSON.stringify(result.unifiedVerification, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Execution Trace</h2>
-            <pre>{JSON.stringify(result.executionTrace, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Context Trace</h2>
-            <pre>{JSON.stringify(result.contextTrace, null, 2)}</pre>
-          </section>
-
-          <section>
-            <h2>Tool Governor Audit</h2>
-            <pre>{JSON.stringify(result.toolGovernorAudit, null, 2)}</pre>
-          </section>
-        </div>
-      )}
+            <Section title="Raw Detail" subtitle="The human-readable summary comes first, but raw snapshots remain available for audits and debugging.">
+              <RawDetails label="Classification" data={result.classification} />
+              <RawDetails label="Prompt Shape" data={result.promptShape} />
+              <RawDetails label="Plan" data={result.plan} />
+              <RawDetails label="Patch Preview" data={result.patchPreview} />
+              <RawDetails label="Execution Trace" data={result.executionTrace} />
+              <RawDetails label="Context Trace" data={result.contextTrace} />
+              <RawDetails label="Tool Governor Audit" data={result.toolGovernorAudit} />
+            </Section>
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -90,6 +90,48 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
     toolGovernorAudit: [],
     terminalVerification: null,
     browserVerification: null,
+    presentation: {
+      overview: {
+        headline: "bugfix session ready.",
+        statusTone: "warning",
+        workflowLabel: "bugfix · approval gated",
+        verificationLabel: "not_run · unknown",
+        approvalLabel: "No pending approvals",
+        remediationLabel: "No remediation needed"
+      },
+      workflow: {
+        profile: "bugfix",
+        autonomyLevel: "balanced",
+        applyMode: "approval_gated",
+        summary: "test",
+        blocked: false
+      },
+      verification: {
+        status: "not_run",
+        summary: "Verification not run.",
+        selectedMode: "unknown",
+        rationale: "No verification rationale recorded.",
+        actionable: true
+      },
+      apply: {
+        status: "not_started",
+        summary: "Apply has not started yet.",
+        appliedCount: 0,
+        skippedCount: 0,
+        unresolvedCount: 0,
+        resolvedRemediationCount: 0,
+        nextAction: "No immediate follow-up is required."
+      },
+      history: {
+        attemptCount: 0,
+        timelineEventCount: 0,
+        approvalEventCount: 0,
+        remediationEventCount: 0,
+        verificationEventCount: 0,
+        latestEventSummary: null,
+        latestAttemptOutcome: null
+      }
+    },
     pendingApproval: null,
     recentHistory: {
       timeline: [],

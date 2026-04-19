@@ -544,6 +544,8 @@ export interface SessionApprovalsResponse {
     reason: string;
     traceId: string;
     targetFilePath: string;
+    targetFilePaths?: string[];
+    patchFileCount?: number;
     remediationFilePath?: string;
     createdAt: string;
   }>;

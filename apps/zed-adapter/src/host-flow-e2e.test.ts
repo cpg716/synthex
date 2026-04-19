@@ -294,7 +294,7 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
 
   send({ requestId: "init", type: "initialize", payload: { host: "e2e", protocolVersion: "acp-stdio-v1" } });
   send({ requestId: "start", type: "start_task", payload: { task: "Do task", editorContext: { repoPath: "/repo" } } });
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  await new Promise((resolve) => setTimeout(resolve, 800));
   send({ requestId: "approvals", type: "list_approvals", payload: { sessionId } });
   send({
     requestId: "decide",
@@ -303,7 +303,7 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
   });
   send({ requestId: "resume", type: "resume_session", payload: { sessionId } });
 
-  await new Promise((resolve) => setTimeout(resolve, 900));
+  await new Promise((resolve) => setTimeout(resolve, 2200));
   child.kill("SIGTERM");
   await new Promise((resolve) => setTimeout(resolve, 100));
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));

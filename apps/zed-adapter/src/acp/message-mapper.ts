@@ -1,4 +1,5 @@
 import type { AgentPlanResponse, AgentResumeResponse, ZedResumeResult, ZedSessionStartResult } from "../types.js";
+import { buildZedResultPresentation } from "../presentation.js";
 
 export function mapPlanResponseToZed(response: AgentPlanResponse): ZedSessionStartResult {
   return {
@@ -7,6 +8,15 @@ export function mapPlanResponseToZed(response: AgentPlanResponse): ZedSessionSta
     workflowProfile: response.workflowProfile,
     verificationPolicy: response.verificationPolicy,
     unifiedVerification: response.unifiedVerification,
+    presentation: buildZedResultPresentation({
+      workflowProfile: response.workflowProfile,
+      unifiedVerification: response.unifiedVerification,
+      patchApplySummary: response.patchApplyResult?.summary ?? null,
+      patchApplyResult: response.patchApplyResult ?? null,
+      remediation: response.remediation ?? null,
+      pendingApprovalCount: response.pendingApproval ? 1 : 0,
+      recentHistory: response.recentHistory
+    }),
     targetedRefinement: response.targetedRefinement,
     controlModel: response.controlModel,
     refinementDecision: response.refinementDecision,
@@ -48,6 +58,17 @@ export function mapResumeResponseToZed(response: AgentResumeResponse): ZedResume
     applied: response.applied,
     message: response.message,
     workflowProfile: response.workflowProfile,
+    presentation: buildZedResultPresentation({
+      workflowProfile: response.workflowProfile,
+      unifiedVerification: response.unifiedVerification,
+      patchApplySummary: response.patchApplyResult?.summary ?? response.message,
+      patchApplyResult: response.patchApplyResult ?? null,
+      remediation: response.remediation ?? null,
+      pendingApprovalCount: response.pendingApprovals.length,
+      recentHistory: response.recentHistory,
+      message: response.message,
+      blocked: response.moreActionBlocked ?? false
+    }),
     targetedRefinement: response.targetedRefinement,
     controlModel: response.controlModel,
     refinementDecision: response.refinementDecision,
@@ -85,6 +106,16 @@ export function mapLatestResultSnapshot(latestResult: AgentResumeResponse["lates
         workflowProfile: latestResult.workflowProfile,
         verificationPolicy: latestResult.verificationPolicy,
         unifiedVerification: latestResult.unifiedVerification,
+        presentation: buildZedResultPresentation({
+          workflowProfile: latestResult.workflowProfile,
+          unifiedVerification: latestResult.unifiedVerification,
+          patchApplySummary: latestResult.patchApplyResult?.summary ?? null,
+          patchApplyResult: latestResult.patchApplyResult ?? null,
+          remediation: latestResult.remediation ?? null,
+          pendingApprovalCount: 0,
+          recentHistory: latestResult.recentHistory,
+          blocked: latestResult.moreActionBlocked ?? false
+        }),
         targetedRefinement: latestResult.targetedRefinement,
         controlModel: latestResult.controlModel,
         refinementDecision: latestResult.refinementDecision,

@@ -123,6 +123,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.patchApplyResult, null);
   assert.equal(mapped.rePreviewAvailable, false);
   assert.deepEqual(mapped.recentHistory.timeline, []);
+  assert.equal(mapped.presentation.overview.workflowLabel, "bugfix · approval gated");
 });
 
 test("mapResumeResponseToZed maps latest result fields", () => {
@@ -182,6 +183,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   assert.equal(mapped.latest?.patchApplyResult, null);
   assert.equal(mapped.rePreviewAvailable, false);
   assert.deepEqual(mapped.recentHistory.attempts, []);
+  assert.equal(mapped.presentation.history.timelineEventCount, 0);
 });
 
 test("mapPlanResponseToZed maps localization summaries", () => {

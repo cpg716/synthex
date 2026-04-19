@@ -692,6 +692,7 @@ export interface ZedSessionStartResult {
   workflowProfile: WorkflowProfileShape;
   verificationPolicy: VerificationPolicyShape;
   unifiedVerification: UnifiedVerificationShape;
+  presentation: ZedResultPresentationShape;
   targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
@@ -731,6 +732,7 @@ export interface ZedResumeResult {
   applied: boolean;
   message: string;
   workflowProfile: WorkflowProfileShape | null;
+  presentation: ZedResultPresentationShape;
   targetedRefinement?: TargetedRefinementInputBundleShape | null;
   controlModel?: ControlModelDecisionSummaryShape | null;
   refinementDecision?: ControlModelRefinementDecisionShape | null;
@@ -759,6 +761,49 @@ export interface ZedResumeResult {
   browserVerification: BrowserVerificationShape | null;
   latest: Omit<ZedSessionStartResult, "sessionId" | "sessionStatus" | "pendingApproval"> | null;
   recentHistory: SessionRecentHistoryShape;
+}
+
+export interface ZedResultPresentationShape {
+  overview: {
+    headline: string;
+    statusTone: "neutral" | "info" | "success" | "warning" | "danger";
+    workflowLabel: string;
+    verificationLabel: string;
+    approvalLabel: string;
+    remediationLabel: string;
+  };
+  workflow: {
+    profile: WorkflowKind | null;
+    autonomyLevel: WorkflowProfileShape["autonomyLevel"] | null;
+    applyMode: WorkflowProfileShape["applyMode"] | null;
+    summary: string;
+    blocked: boolean;
+  };
+  verification: {
+    status: UnifiedVerificationShape["overallStatus"];
+    summary: string;
+    selectedMode: "terminal" | "browser" | "not_available" | "mixed" | "unknown";
+    rationale: string;
+    actionable: boolean;
+  };
+  apply: {
+    status: "not_started" | "applied" | "partial" | "blocked";
+    summary: string;
+    appliedCount: number;
+    skippedCount: number;
+    unresolvedCount: number;
+    resolvedRemediationCount: number;
+    nextAction: string;
+  };
+  history: {
+    attemptCount: number;
+    timelineEventCount: number;
+    approvalEventCount: number;
+    remediationEventCount: number;
+    verificationEventCount: number;
+    latestEventSummary: string | null;
+    latestAttemptOutcome: string | null;
+  };
 }
 
 export type ZedRuntimeRequest =

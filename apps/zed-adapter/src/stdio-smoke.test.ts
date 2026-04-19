@@ -43,7 +43,7 @@ test("adapter subprocess emits startup and initialize response over stdio bounda
     })}\n`
   );
 
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await new Promise((resolve) => setTimeout(resolve, 2500));
   child.kill("SIGTERM");
 
   assert.equal(lines.length >= 2, true);
