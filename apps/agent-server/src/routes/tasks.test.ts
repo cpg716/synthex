@@ -81,6 +81,7 @@ test("tasks plan response includes execution/context traces and governor audit",
     assert.ok((body.contextTrace as any).contextPruning);
     assert.equal((body.unifiedVerification as { overallStatus?: string }).overallStatus === "not_run", true);
     assert.equal(body.refinementInputSummary, null);
+    assert.deepEqual(body.localizedTargets, []);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -257,6 +258,10 @@ test("tasks plan performs one bounded refinement pass for weak previews", async 
     assert.equal(Array.isArray(body.selectedEvidence), true);
     assert.equal(body.selectedEvidence.length > 0, true);
     assert.equal(Array.isArray(body.implicatedFiles), true);
+    assert.equal(Array.isArray(body.localizedTargets), true);
+    assert.equal(body.localizedTargets.length > 0, true);
+    assert.equal(typeof body.localizationSummary, "string");
+    assert.equal(Array.isArray(body.selectedSnippets), true);
     assert.equal(callCount, 3);
   } finally {
     globalThis.fetch = originalFetch;

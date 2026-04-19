@@ -129,12 +129,52 @@ export interface TargetedRefinementEvidence {
   filePaths: string[];
 }
 
+export interface LocalizedRefinementTarget {
+  filePath: string;
+  snippet: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+  confidence: number;
+  summary: string;
+  evidenceKinds: TargetedRefinementEvidenceKind[];
+}
+
+export interface LocalizedSnippetSelection {
+  filePath: string;
+  snippet: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+}
+
+export interface LocalizedRangeSelection {
+  filePath: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+  reason: string;
+}
+
+export interface EvidenceToSnippetLink {
+  evidenceKind: TargetedRefinementEvidenceKind;
+  filePath: string;
+  startLine: number | null;
+  endLine: number | null;
+  summary: string;
+}
+
 export interface TargetedRefinementInputBundle {
   reasonKind: RefinementReasonKind;
   refinementInputSummary: string;
   selectedEvidence: TargetedRefinementEvidence[];
   implicatedFiles: string[];
+  localizedTargets: LocalizedRefinementTarget[];
+  selectedSnippets: LocalizedSnippetSelection[];
+  selectedRanges: LocalizedRangeSelection[];
+  evidenceToSnippetLinks: EvidenceToSnippetLink[];
   selectedVerificationSignals: string[];
+  localizationSummary: string;
   refinementContextSummary: string;
   traceIds: string[];
 }

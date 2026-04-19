@@ -79,7 +79,39 @@ export interface PlanResponse {
       filePaths: string[];
     }>;
     implicatedFiles: string[];
+    localizedTargets: Array<{
+      filePath: string;
+      snippet: string;
+      startLine: number | null;
+      endLine: number | null;
+      approximate: boolean;
+      confidence: number;
+      summary: string;
+      evidenceKinds: Array<"terminal_command" | "terminal_output" | "browser_verification" | "verification_signal" | "implicated_file" | "context_pruning" | "patch_preview" | "history_signal" | "tool_governor" | "repo_hint" | "language_hint">;
+    }>;
+    selectedSnippets: Array<{
+      filePath: string;
+      snippet: string;
+      startLine: number | null;
+      endLine: number | null;
+      approximate: boolean;
+    }>;
+    selectedRanges: Array<{
+      filePath: string;
+      startLine: number | null;
+      endLine: number | null;
+      approximate: boolean;
+      reason: string;
+    }>;
+    evidenceToSnippetLinks: Array<{
+      evidenceKind: "terminal_command" | "terminal_output" | "browser_verification" | "verification_signal" | "implicated_file" | "context_pruning" | "patch_preview" | "history_signal" | "tool_governor" | "repo_hint" | "language_hint";
+      filePath: string;
+      startLine: number | null;
+      endLine: number | null;
+      summary: string;
+    }>;
     selectedVerificationSignals: string[];
+    localizationSummary: string;
     refinementContextSummary: string;
     traceIds: string[];
   } | null;
@@ -146,7 +178,12 @@ export interface PlanResponse {
   refinementInputSummary?: string | null;
   selectedEvidence?: NonNullable<PlanResponse["targetedRefinement"]>["selectedEvidence"];
   implicatedFiles?: string[];
+  localizedTargets?: NonNullable<PlanResponse["targetedRefinement"]>["localizedTargets"];
+  selectedSnippets?: NonNullable<PlanResponse["targetedRefinement"]>["selectedSnippets"];
+  selectedRanges?: NonNullable<PlanResponse["targetedRefinement"]>["selectedRanges"];
+  evidenceToSnippetLinks?: NonNullable<PlanResponse["targetedRefinement"]>["evidenceToSnippetLinks"];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
@@ -224,7 +261,7 @@ export interface PlanResponse {
       reason: string;
     }>;
     controlModelDecisions: Array<{
-      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "patch_escalation";
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation";
       summary: string;
       rationale: string[];
       selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";

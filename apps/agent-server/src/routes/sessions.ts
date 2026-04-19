@@ -67,7 +67,12 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
           refinementInputSummary: session.latestResult.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
           selectedEvidence: session.latestResult.controlModel?.targetedRefinement?.selectedEvidence ?? [],
           implicatedFiles: session.latestResult.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+          localizedTargets: session.latestResult.controlModel?.targetedRefinement?.localizedTargets ?? [],
+          selectedSnippets: session.latestResult.controlModel?.targetedRefinement?.selectedSnippets ?? [],
+          selectedRanges: session.latestResult.controlModel?.targetedRefinement?.selectedRanges ?? [],
+          evidenceToSnippetLinks: session.latestResult.controlModel?.targetedRefinement?.evidenceToSnippetLinks ?? [],
           selectedVerificationSignals: session.latestResult.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+          localizationSummary: session.latestResult.controlModel?.targetedRefinement?.localizationSummary ?? null,
           refinementContextSummary: session.latestResult.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
           refinementAttempted: session.latestResult.controlModel?.refinementDecision?.attempted ?? false,
           moreActionBlocked: session.latestResult.controlModel?.escalationDecision?.blocked ?? false
@@ -84,7 +89,12 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       refinementInputSummary: session.latestResult?.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
       selectedEvidence: session.latestResult?.controlModel?.targetedRefinement?.selectedEvidence ?? [],
       implicatedFiles: session.latestResult?.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+      localizedTargets: session.latestResult?.controlModel?.targetedRefinement?.localizedTargets ?? [],
+      selectedSnippets: session.latestResult?.controlModel?.targetedRefinement?.selectedSnippets ?? [],
+      selectedRanges: session.latestResult?.controlModel?.targetedRefinement?.selectedRanges ?? [],
+      evidenceToSnippetLinks: session.latestResult?.controlModel?.targetedRefinement?.evidenceToSnippetLinks ?? [],
       selectedVerificationSignals: session.latestResult?.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+      localizationSummary: session.latestResult?.controlModel?.targetedRefinement?.localizationSummary ?? null,
       refinementContextSummary: session.latestResult?.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
       refinementAttempted: session.latestResult?.controlModel?.refinementDecision?.attempted ?? false,
       moreActionBlocked: session.latestResult?.controlModel?.escalationDecision?.blocked ?? false,
@@ -163,7 +173,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
     const body = decisionSchema.parse(request.body);
 
     try {
-      const approval = decideApproval(params.sessionId, params.approvalId, body.decision);
+      const approval = await decideApproval(params.sessionId, params.approvalId, body.decision);
       const session = getSession(params.sessionId);
       return reply.send({
         sessionId: params.sessionId,
@@ -194,7 +204,12 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
             refinementInputSummary: resumed.session.latestResult.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
             selectedEvidence: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedEvidence ?? [],
             implicatedFiles: resumed.session.latestResult.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+            localizedTargets: resumed.session.latestResult.controlModel?.targetedRefinement?.localizedTargets ?? [],
+            selectedSnippets: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedSnippets ?? [],
+            selectedRanges: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedRanges ?? [],
+            evidenceToSnippetLinks: resumed.session.latestResult.controlModel?.targetedRefinement?.evidenceToSnippetLinks ?? [],
             selectedVerificationSignals: resumed.session.latestResult.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+            localizationSummary: resumed.session.latestResult.controlModel?.targetedRefinement?.localizationSummary ?? null,
             refinementContextSummary: resumed.session.latestResult.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
             refinementAttempted: resumed.session.latestResult.controlModel?.refinementDecision?.attempted ?? false,
             moreActionBlocked: resumed.session.latestResult.controlModel?.escalationDecision?.blocked ?? false
@@ -216,7 +231,12 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         refinementInputSummary: resumed.session.latestResult?.controlModel?.targetedRefinement?.refinementInputSummary ?? null,
         selectedEvidence: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedEvidence ?? [],
         implicatedFiles: resumed.session.latestResult?.controlModel?.targetedRefinement?.implicatedFiles ?? [],
+        localizedTargets: resumed.session.latestResult?.controlModel?.targetedRefinement?.localizedTargets ?? [],
+        selectedSnippets: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedSnippets ?? [],
+        selectedRanges: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedRanges ?? [],
+        evidenceToSnippetLinks: resumed.session.latestResult?.controlModel?.targetedRefinement?.evidenceToSnippetLinks ?? [],
         selectedVerificationSignals: resumed.session.latestResult?.controlModel?.targetedRefinement?.selectedVerificationSignals ?? [],
+        localizationSummary: resumed.session.latestResult?.controlModel?.targetedRefinement?.localizationSummary ?? null,
         refinementContextSummary: resumed.session.latestResult?.controlModel?.targetedRefinement?.refinementContextSummary ?? null,
         refinementAttempted: resumed.session.latestResult?.controlModel?.refinementDecision?.attempted ?? false,
         moreActionBlocked: resumed.session.latestResult?.controlModel?.escalationDecision?.blocked ?? false,

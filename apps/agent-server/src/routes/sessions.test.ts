@@ -242,6 +242,7 @@ test("session denial prevents apply on resume", async () => {
     assert.equal(resumeBody.controlModel?.escalationDecision?.allowsApplyAfterApproval, false);
     assert.equal(typeof resumeBody.refinementInputSummary, "string");
     assert.equal(Array.isArray(resumeBody.selectedEvidence), true);
+    assert.equal(Array.isArray(resumeBody.localizedTargets), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -315,6 +316,7 @@ test("session resume surfaces partial verification de-escalation", async () => {
     assert.equal(resumeBody.controlModel?.escalationDecision?.decision, "require_stronger_evidence");
     assert.equal(typeof resumeBody.refinementInputSummary, "string");
     assert.equal(Array.isArray(resumeBody.selectedVerificationSignals), true);
+    assert.equal(typeof resumeBody.localizationSummary, "string");
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
@@ -407,6 +409,7 @@ test("session resume response includes browser verification result", async () =>
     assert.equal(resumeBody.browserVerificationResult?.title, "Local App");
     assert.ok(resumeBody.unifiedVerification);
     assert.equal(Array.isArray(resumeBody.selectedEvidence), true);
+    assert.equal(Array.isArray(resumeBody.localizedTargets), true);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

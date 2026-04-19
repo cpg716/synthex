@@ -26,6 +26,7 @@ export interface ControlModelDecisionTrace {
     | "retry_strategy"
     | "refinement_decision"
     | "targeted_refinement"
+    | "precision_localization"
     | "patch_escalation";
   summary: string;
   rationale: string[];

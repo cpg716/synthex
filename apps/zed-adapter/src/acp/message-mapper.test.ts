@@ -166,3 +166,115 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   assert.equal(mapped.latest?.plan.summary, "s");
   assert.deepEqual(mapped.recentHistory.attempts, []);
 });
+
+test("mapPlanResponseToZed maps localization summaries", () => {
+  const response: AgentPlanResponse = {
+    ...planResponse,
+    targetedRefinement: {
+      reasonKind: "terminal_verification_failed",
+      refinementInputSummary: "Selected targeted failure evidence.",
+      selectedEvidence: [
+        {
+          kind: "terminal_output",
+          source: "verification",
+          summary: "auth.ts:14 failed",
+          traceIds: ["verify-1"],
+          filePaths: ["/repo/auth.ts"]
+        }
+      ],
+      implicatedFiles: ["/repo/auth.ts"],
+      localizedTargets: [
+        {
+          filePath: "/repo/auth.ts",
+          snippet: "return user.name;",
+          startLine: 14,
+          endLine: 14,
+          approximate: false,
+          confidence: 0.95,
+          summary: "Terminal verification pointed at auth.ts:14.",
+          evidenceKinds: ["terminal_output"]
+        }
+      ],
+      selectedSnippets: [
+        {
+          filePath: "/repo/auth.ts",
+          snippet: "return user.name;",
+          startLine: 14,
+          endLine: 14,
+          approximate: false
+        }
+      ],
+      selectedRanges: [
+        {
+          filePath: "/repo/auth.ts",
+          startLine: 14,
+          endLine: 14,
+          approximate: false,
+          reason: "Terminal verification pointed at auth.ts:14."
+        }
+      ],
+      evidenceToSnippetLinks: [
+        {
+          evidenceKind: "terminal_output",
+          filePath: "/repo/auth.ts",
+          startLine: 14,
+          endLine: 14,
+          summary: "Terminal verification pointed at auth.ts:14."
+        }
+      ],
+      selectedVerificationSignals: ["pnpm test failed"],
+      localizationSummary: "Localized 1 snippet target: auth.ts:14.",
+      refinementContextSummary: "Keep auth.ts:14 in scope.",
+      traceIds: ["verify-1"]
+    },
+    refinementInputSummary: "Selected targeted failure evidence.",
+    implicatedFiles: ["/repo/auth.ts"],
+    localizedTargets: [
+      {
+        filePath: "/repo/auth.ts",
+        snippet: "return user.name;",
+        startLine: 14,
+        endLine: 14,
+        approximate: false,
+        confidence: 0.95,
+        summary: "Terminal verification pointed at auth.ts:14.",
+        evidenceKinds: ["terminal_output"]
+      }
+    ],
+    selectedSnippets: [
+      {
+        filePath: "/repo/auth.ts",
+        snippet: "return user.name;",
+        startLine: 14,
+        endLine: 14,
+        approximate: false
+      }
+    ],
+    selectedRanges: [
+      {
+        filePath: "/repo/auth.ts",
+        startLine: 14,
+        endLine: 14,
+        approximate: false,
+        reason: "Terminal verification pointed at auth.ts:14."
+      }
+    ],
+    evidenceToSnippetLinks: [
+      {
+        evidenceKind: "terminal_output",
+        filePath: "/repo/auth.ts",
+        startLine: 14,
+        endLine: 14,
+        summary: "Terminal verification pointed at auth.ts:14."
+      }
+    ],
+    selectedVerificationSignals: ["pnpm test failed"],
+    localizationSummary: "Localized 1 snippet target: auth.ts:14.",
+    refinementContextSummary: "Keep auth.ts:14 in scope."
+  };
+
+  const mapped = mapPlanResponseToZed(response);
+  assert.equal(mapped.localizationSummary, "Localized 1 snippet target: auth.ts:14.");
+  assert.equal(mapped.localizedTargets?.[0]?.startLine, 14);
+  assert.equal(mapped.targetedRefinement?.selectedSnippets[0]?.snippet, "return user.name;");
+});

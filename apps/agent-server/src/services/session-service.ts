@@ -602,6 +602,17 @@ function updateLatestTargetedRefinement(
         ]
       });
     }
+    const existingLocalizationDecision = session.latestResult.executionTrace.controlModelDecisions.some(
+      (decision) => decision.stage === "precision_localization" && decision.summary === targetedRefinement?.localizationSummary
+    );
+    if (targetedRefinement?.localizedTargets.length && !existingLocalizationDecision) {
+      session.latestResult.executionTrace.controlModelDecisions.push({
+        stage: "precision_localization",
+        selectedWorkflow: session.latestResult.workflowProfile.name,
+        summary: targetedRefinement.localizationSummary,
+        rationale: targetedRefinement.localizedTargets.slice(0, 2).map((target) => target.summary)
+      });
+    }
   }
   if (session.latestResult.contextTrace) {
     session.latestResult.contextTrace.targetedRefinement = targetedRefinement;
@@ -752,7 +763,7 @@ function recordTimelineEvent(
   return event;
 }
 
-function buildRuntimeErrorResponse(
+async function buildRuntimeErrorResponse(
   session: TaskSessionRecord,
   input: {
     message: string;
@@ -763,14 +774,14 @@ function buildRuntimeErrorResponse(
     verificationPolicy?: VerificationPolicyDecision;
     retryReasonKind?: "insufficient_context" | "weak_patch_proposal" | "failed_verification";
   }
-): {
+): Promise<{
   session: TaskSessionRecord;
   applied: boolean;
   message: string;
   verificationResult: VerificationResult | null;
   browserVerificationResult: BrowserVerificationResult | null;
   unifiedVerification: UnifiedVerificationResult;
-} {
+}> {
   const timestamp = nowIso();
   session.status = "failed";
   if (input.approval && input.approval.status === "approved") {
@@ -810,8 +821,10 @@ function buildRuntimeErrorResponse(
     patchConfidence: session.latestResult?.patchPreview?.confidence ?? null,
     refinementDecision
   });
-  const targetedRefinement = buildVerificationAwareRefinementInput({
+  const targetedRefinement = await buildVerificationAwareRefinementInput({
     workflow,
+    repoPath: session.repoPath,
+    entryFile: session.entryFile,
     reasonKind: refinementReason,
     unifiedVerification: session.latestResult?.unifiedVerification ?? null,
     verificationResult: session.latestResult?.verificationResult ?? null,
@@ -1363,7 +1376,11 @@ export function recordPlanResult(
       payload: {
         evidenceCount: input.controlModel.targetedRefinement.selectedEvidence.length,
         implicatedFiles: input.controlModel.targetedRefinement.implicatedFiles.join(", "),
-        signals: input.controlModel.targetedRefinement.selectedVerificationSignals.join(", ")
+        signals: input.controlModel.targetedRefinement.selectedVerificationSignals.join(", "),
+        localizedTargets: input.controlModel.targetedRefinement.localizedTargets.length,
+        localizedRanges: input.controlModel.targetedRefinement.selectedRanges
+          .map((range) => `${compactPath(range.filePath)}:${range.startLine ?? "?"}-${range.endLine ?? range.startLine ?? "?"}`)
+          .join(", ")
       },
       traceIds: input.controlModel.targetedRefinement.traceIds,
       attemptNumber: attempt.attemptNumber
@@ -1565,11 +1582,11 @@ export function recordPlanResult(
   return { session, createdApproval };
 }
 
-export function decideApproval(
+export async function decideApproval(
   sessionId: string,
   approvalId: string,
   decision: ApprovalDecision
-): PendingApproval {
+): Promise<PendingApproval> {
   ensureSessionStoreInitialized();
   const session = sessions.get(sessionId);
   if (!session) {
@@ -1616,8 +1633,10 @@ export function decideApproval(
       workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
       reasonKind: "approval_denial"
     });
-    const targetedRefinement = buildVerificationAwareRefinementInput({
+    const targetedRefinement = await buildVerificationAwareRefinementInput({
       workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      repoPath: session.repoPath,
+      entryFile: session.entryFile,
       reasonKind: "approval_denial",
       unifiedVerification: session.latestResult?.unifiedVerification ?? null,
       executionTrace: session.latestResult?.executionTrace ?? null,
@@ -1636,7 +1655,11 @@ export function decideApproval(
         summary: targetedRefinement.refinementInputSummary,
         payload: {
           evidenceCount: targetedRefinement.selectedEvidence.length,
-          implicatedFiles: targetedRefinement.implicatedFiles.join(", ")
+          implicatedFiles: targetedRefinement.implicatedFiles.join(", "),
+          localizedTargets: targetedRefinement.localizedTargets.length,
+          localizedRanges: targetedRefinement.selectedRanges
+            .map((range) => `${compactPath(range.filePath)}:${range.startLine ?? "?"}-${range.endLine ?? range.startLine ?? "?"}`)
+            .join(", ")
         },
         traceIds: targetedRefinement.traceIds,
         attemptNumber: attempt?.attemptNumber
@@ -1734,8 +1757,10 @@ export async function resumeSession(
       reasonKind: session.status === "denied" ? "approval_denial" : "preview_only_stop",
       unifiedVerification: existingUnifiedVerification
     });
-    const targetedRefinement = buildVerificationAwareRefinementInput({
+    const targetedRefinement = await buildVerificationAwareRefinementInput({
       workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      repoPath: session.repoPath,
+      entryFile: session.entryFile,
       reasonKind: session.status === "denied" ? "approval_denial" : "preview_only_stop",
       unifiedVerification: existingUnifiedVerification,
       executionTrace: session.latestResult?.executionTrace ?? null,
@@ -1823,8 +1848,10 @@ export async function resumeSession(
       workflow: workflowProfile.name,
       reasonKind: "approval_denial"
     });
-    const targetedRefinement = buildVerificationAwareRefinementInput({
+    const targetedRefinement = await buildVerificationAwareRefinementInput({
       workflow: workflowProfile.name,
+      repoPath: session.repoPath,
+      entryFile: session.entryFile,
       reasonKind: "approval_denial",
       executionTrace: session.latestResult?.executionTrace ?? null,
       contextTrace: session.latestResult?.contextTrace ?? null,
@@ -1868,7 +1895,7 @@ export async function resumeSession(
   }
 
   if (!isPathInsideRepo(session.repoPath, approval.targetFilePath)) {
-    return buildRuntimeErrorResponse(session, {
+    return await buildRuntimeErrorResponse(session, {
       message: "Target file path is outside repo boundary.",
       reason: "Resume failed because target file path was outside repo boundary.",
       approval,
@@ -1881,7 +1908,7 @@ export async function resumeSession(
 
   const patch = approval.patchPreview;
   if (!patch.beforeSnippet || typeof patch.beforeSnippet !== "string") {
-    return buildRuntimeErrorResponse(session, {
+    return await buildRuntimeErrorResponse(session, {
       message: "Patch preview beforeSnippet is invalid for apply.",
       reason: "Resume failed because patch preview beforeSnippet was invalid.",
       approval,
@@ -1896,7 +1923,7 @@ export async function resumeSession(
   try {
     current = await fs.readFile(approval.targetFilePath, "utf8");
   } catch (error) {
-    return buildRuntimeErrorResponse(session, {
+    return await buildRuntimeErrorResponse(session, {
       message: "Target file could not be read for apply.",
       reason: error instanceof Error ? `Read failed during resume apply: ${error.message}` : "Read failed during resume apply.",
       approval,
@@ -1909,7 +1936,7 @@ export async function resumeSession(
 
   const occurrences = countOccurrences(current, patch.beforeSnippet);
   if (occurrences !== 1) {
-    return buildRuntimeErrorResponse(session, {
+    return await buildRuntimeErrorResponse(session, {
       message: "Safe apply failed: beforeSnippet must match exactly once.",
       reason: "Resume failed because beforeSnippet did not match exactly once.",
       approval,
@@ -1929,7 +1956,7 @@ export async function resumeSession(
   try {
     await fs.writeFile(approval.targetFilePath, next, "utf8");
   } catch (error) {
-    return buildRuntimeErrorResponse(session, {
+    return await buildRuntimeErrorResponse(session, {
       message: "Patch preview could not be written to disk.",
       reason: error instanceof Error ? `Write failed during resume apply: ${error.message}` : "Write failed during resume apply.",
       approval,
@@ -2109,7 +2136,7 @@ export async function resumeSession(
         try {
           browserVerificationResult = await runBrowserVerification(runDecision.traceId, browserVerification);
         } catch (error) {
-          return buildRuntimeErrorResponse(session, {
+          return await buildRuntimeErrorResponse(session, {
             message: "Browser verification failed to execute.",
             reason: error instanceof Error
               ? `Browser verification runtime error: ${error.message}`
@@ -2205,8 +2232,10 @@ export async function resumeSession(
     unifiedVerification,
     refinementDecision
   });
-  const targetedRefinement = buildVerificationAwareRefinementInput({
+  const targetedRefinement = await buildVerificationAwareRefinementInput({
     workflow: workflowProfile.name,
+    repoPath: session.repoPath,
+    entryFile: session.entryFile,
     reasonKind: refinementReasonKind,
     unifiedVerification,
     verificationResult,
@@ -2252,7 +2281,11 @@ export async function resumeSession(
       payload: {
         evidenceCount: targetedRefinement.selectedEvidence.length,
         implicatedFiles: targetedRefinement.implicatedFiles.join(", "),
-        signals: targetedRefinement.selectedVerificationSignals.join(", ")
+        signals: targetedRefinement.selectedVerificationSignals.join(", "),
+        localizedTargets: targetedRefinement.localizedTargets.length,
+        localizedRanges: targetedRefinement.selectedRanges
+          .map((range) => `${compactPath(range.filePath)}:${range.startLine ?? "?"}-${range.endLine ?? range.startLine ?? "?"}`)
+          .join(", ")
       },
       traceIds: targetedRefinement.traceIds,
       attemptNumber: attempt.attemptNumber

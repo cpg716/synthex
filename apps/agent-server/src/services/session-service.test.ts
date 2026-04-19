@@ -137,7 +137,7 @@ test("session transitions: pending -> approved -> applied", async () => {
   const pending = listPendingApprovals(session.id);
   assert.equal(pending.length, 1);
 
-  decideApproval(session.id, pending[0]!.id, "approve");
+  await decideApproval(session.id, pending[0]!.id, "approve");
   const resumed = await resumeSession(session.id, {
     verificationCommand: `${process.execPath} -e "console.log('session-verify-ok')"`
   });
@@ -178,7 +178,7 @@ test("denied approval blocks resume apply", async () => {
   });
 
   const pending = listPendingApprovals(session.id);
-  decideApproval(session.id, pending[0]!.id, "deny");
+  await decideApproval(session.id, pending[0]!.id, "deny");
   const resumed = await resumeSession(session.id);
   assert.equal(resumed.applied, false);
 });
@@ -217,7 +217,7 @@ test("approved apply can run bounded browser verification", async () => {
 
   try {
     const pending = listPendingApprovals(session.id);
-    decideApproval(session.id, pending[0]!.id, "approve");
+    await decideApproval(session.id, pending[0]!.id, "approve");
     const resumed = await resumeSession(session.id, {
       browserVerification: {
         url: "http://localhost:3000"
@@ -254,7 +254,7 @@ test("failed terminal verification produces targeted refinement evidence", async
   });
 
   const pending = listPendingApprovals(session.id);
-  decideApproval(session.id, pending[0]!.id, "approve");
+  await decideApproval(session.id, pending[0]!.id, "approve");
   const resumed = await resumeSession(session.id, {
     verificationCommand: `${process.execPath} -e "console.error('broken in entry.ts'); process.exit(1)"`
   });
@@ -362,7 +362,7 @@ test("session history captures planning and approval lifecycle", async () => {
   });
 
   assert.ok(recorded.createdApproval);
-  const approval = decideApproval(session.id, recorded.createdApproval!.id, "approve");
+  const approval = await decideApproval(session.id, recorded.createdApproval!.id, "approve");
   const history = getSessionHistory(session.id);
 
   assert.ok(history);

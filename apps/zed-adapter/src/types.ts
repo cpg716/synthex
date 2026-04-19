@@ -137,12 +137,52 @@ export interface TargetedRefinementEvidenceShape {
   filePaths: string[];
 }
 
+export interface LocalizedRefinementTargetShape {
+  filePath: string;
+  snippet: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+  confidence: number;
+  summary: string;
+  evidenceKinds: TargetedRefinementEvidenceShape["kind"][];
+}
+
+export interface LocalizedSnippetSelectionShape {
+  filePath: string;
+  snippet: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+}
+
+export interface LocalizedRangeSelectionShape {
+  filePath: string;
+  startLine: number | null;
+  endLine: number | null;
+  approximate: boolean;
+  reason: string;
+}
+
+export interface EvidenceToSnippetLinkShape {
+  evidenceKind: TargetedRefinementEvidenceShape["kind"];
+  filePath: string;
+  startLine: number | null;
+  endLine: number | null;
+  summary: string;
+}
+
 export interface TargetedRefinementInputBundleShape {
   reasonKind: "weak_patch_preview" | "parsing_instability" | "terminal_verification_failed" | "browser_verification_failed" | "approval_denial" | "preview_only_stop" | "partial_verification" | "none";
   refinementInputSummary: string;
   selectedEvidence: TargetedRefinementEvidenceShape[];
   implicatedFiles: string[];
+  localizedTargets: LocalizedRefinementTargetShape[];
+  selectedSnippets: LocalizedSnippetSelectionShape[];
+  selectedRanges: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals: string[];
+  localizationSummary: string;
   refinementContextSummary: string;
   traceIds: string[];
 }
@@ -237,7 +277,7 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "patch_escalation";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
@@ -374,7 +414,12 @@ export interface AgentPlanResponse {
   refinementInputSummary?: string | null;
   selectedEvidence?: TargetedRefinementEvidenceShape[];
   implicatedFiles?: string[];
+  localizedTargets?: LocalizedRefinementTargetShape[];
+  selectedSnippets?: LocalizedSnippetSelectionShape[];
+  selectedRanges?: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks?: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
@@ -408,7 +453,12 @@ export interface AgentResumeResponse {
   refinementInputSummary?: string | null;
   selectedEvidence?: TargetedRefinementEvidenceShape[];
   implicatedFiles?: string[];
+  localizedTargets?: LocalizedRefinementTargetShape[];
+  selectedSnippets?: LocalizedSnippetSelectionShape[];
+  selectedRanges?: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks?: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
@@ -431,7 +481,12 @@ export interface AgentLatestSessionResponse {
   refinementInputSummary?: string | null;
   selectedEvidence?: TargetedRefinementEvidenceShape[];
   implicatedFiles?: string[];
+  localizedTargets?: LocalizedRefinementTargetShape[];
+  selectedSnippets?: LocalizedSnippetSelectionShape[];
+  selectedRanges?: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks?: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
@@ -463,7 +518,12 @@ export interface ZedSessionStartResult {
   refinementInputSummary?: string | null;
   selectedEvidence?: TargetedRefinementEvidenceShape[];
   implicatedFiles?: string[];
+  localizedTargets?: LocalizedRefinementTargetShape[];
+  selectedSnippets?: LocalizedSnippetSelectionShape[];
+  selectedRanges?: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks?: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;
@@ -491,7 +551,12 @@ export interface ZedResumeResult {
   refinementInputSummary?: string | null;
   selectedEvidence?: TargetedRefinementEvidenceShape[];
   implicatedFiles?: string[];
+  localizedTargets?: LocalizedRefinementTargetShape[];
+  selectedSnippets?: LocalizedSnippetSelectionShape[];
+  selectedRanges?: LocalizedRangeSelectionShape[];
+  evidenceToSnippetLinks?: EvidenceToSnippetLinkShape[];
   selectedVerificationSignals?: string[];
+  localizationSummary?: string | null;
   refinementContextSummary?: string | null;
   refinementAttempted?: boolean;
   moreActionBlocked?: boolean;

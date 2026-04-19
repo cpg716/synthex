@@ -345,7 +345,12 @@ export function buildTargetedRefinementInput(input: BuildTargetedRefinementInput
     ),
     selectedEvidence,
     implicatedFiles: focusFiles,
+    localizedTargets: [],
+    selectedSnippets: [],
+    selectedRanges: [],
+    evidenceToSnippetLinks: [],
     selectedVerificationSignals,
+    localizationSummary: "No precise snippet/range localization available yet.",
     refinementContextSummary: compact(
       focusFiles.length > 0
         ? `Keep ${focusFiles.join(", ")} in scope and center the next pass on ${selectedEvidence.map((item) => item.kind).join(", ")} evidence.`

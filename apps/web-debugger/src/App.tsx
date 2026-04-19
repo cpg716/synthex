@@ -228,12 +228,41 @@ export default function App() {
             <p><strong>Retry Summary:</strong> {result.controlModel?.retryStrategy?.summary ?? "No retry strategy."}</p>
             <p><strong>Refinement Decision:</strong> {result.controlModel?.refinementDecision?.summary ?? "No refinement decision."}</p>
             <p><strong>Refinement Input:</strong> {result.controlModel?.targetedRefinement?.refinementInputSummary ?? "No targeted refinement input."}</p>
+            <p><strong>Localization:</strong> {result.controlModel?.targetedRefinement?.localizationSummary ?? "No precision localization summary."}</p>
             <p><strong>Refinement Context:</strong> {result.controlModel?.targetedRefinement?.refinementContextSummary ?? "No targeted refinement context."}</p>
             <p><strong>Escalation Decision:</strong> {result.controlModel?.escalationDecision?.summary ?? "No escalation decision."}</p>
             <p><strong>Refinement Attempted:</strong> {result.refinementAttempted ? "yes" : "no"}</p>
             <p><strong>More Action Blocked:</strong> {result.moreActionBlocked ? "yes" : "no"}</p>
             <p><strong>Selected Verification Signals:</strong> {result.selectedVerificationSignals?.join(" | ") || "none"}</p>
             <p><strong>Implicated Files:</strong> {result.implicatedFiles?.join(", ") || "none"}</p>
+            {result.localizedTargets?.length > 0 && (
+              <div>
+                <strong>Localized Targets</strong>
+                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                  {result.localizedTargets.map((item: any, index: number) => (
+                    <div key={`${item.filePath}-${item.startLine}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.filePath}</strong> · {item.startLine ?? "?"}-{item.endLine ?? item.startLine ?? "?"}{item.approximate ? " approx" : ""}</p>
+                      <p>{item.summary}</p>
+                      <p><strong>Confidence:</strong> {item.confidence}</p>
+                      <pre>{item.snippet}</pre>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {result.evidenceToSnippetLinks?.length > 0 && (
+              <div>
+                <strong>Evidence Links</strong>
+                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                  {result.evidenceToSnippetLinks.map((item: any, index: number) => (
+                    <div key={`${item.evidenceKind}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
+                      <p><strong>{item.evidenceKind}</strong> → {item.filePath}:{item.startLine ?? "?"}-{item.endLine ?? item.startLine ?? "?"}</p>
+                      <p>{item.summary}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {result.selectedEvidence?.length > 0 && (
               <div>
                 <strong>Selected Evidence</strong>

@@ -134,7 +134,11 @@ function buildRefinementTask(
           ...targetedRefinement.selectedEvidence.map((item) => `  - ${item.kind}: ${item.summary}`),
           targetedRefinement.implicatedFiles.length > 0
             ? `  - Implicated files: ${targetedRefinement.implicatedFiles.join(", ")}`
-            : "  - No implicated files selected."
+            : "  - No implicated files selected.",
+          `  - Localization: ${targetedRefinement.localizationSummary}`,
+          ...targetedRefinement.localizedTargets.map((item) =>
+            `  - Target: ${item.filePath}:${item.startLine ?? "?"}-${item.endLine ?? item.startLine ?? "?"}${item.approximate ? " (approx)" : ""} :: ${item.summary}`
+          )
         ]
       : [])
   ].join("\n");
@@ -281,7 +285,11 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
               targetedRefinementContext: input.targetedRefinement
                 ? [
                     input.targetedRefinement.refinementInputSummary,
+                    input.targetedRefinement.localizationSummary,
                     ...input.targetedRefinement.selectedEvidence.map((item) => `${item.kind}: ${item.summary}`),
+                    ...input.targetedRefinement.selectedSnippets.map((item) =>
+                      `${item.filePath}:${item.startLine ?? "?"}-${item.endLine ?? item.startLine ?? "?"}${item.approximate ? " (approx)" : ""}\n${item.snippet}`
+                    ),
                     `Refinement focus: ${input.targetedRefinement.refinementContextSummary}`
                   ].join("\n")
                 : undefined,
@@ -325,8 +333,10 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
                 ...refinementDecision,
                 attempted: true
               };
-              targetedRefinement = buildVerificationAwareRefinementInput({
+              targetedRefinement = await buildVerificationAwareRefinementInput({
                 workflow: workflowProfile.name,
+                repoPath: parsed.repoPath,
+                entryFile,
                 reasonKind: refinementDecision.reasonKind,
                 executionTrace: executionResult.execution.executionTrace,
                 contextTrace: executionResult.execution.contextTrace,
@@ -421,7 +431,12 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             refinementInputSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.refinementInputSummary ?? null,
             selectedEvidence: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedEvidence ?? [],
             implicatedFiles: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.implicatedFiles ?? [],
+            localizedTargets: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.localizedTargets ?? [],
+            selectedSnippets: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedSnippets ?? [],
+            selectedRanges: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedRanges ?? [],
+            evidenceToSnippetLinks: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.evidenceToSnippetLinks ?? [],
             selectedVerificationSignals: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.selectedVerificationSignals ?? [],
+            localizationSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.localizationSummary ?? null,
             refinementContextSummary: (persisted.session.latestResult?.controlModel ?? controlModel).targetedRefinement?.refinementContextSummary ?? null,
             recentHistory: persisted.session.latestResult?.recentHistory ?? {
               timeline: [],
@@ -475,7 +490,12 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             refinementInputSummary: null,
             selectedEvidence: [],
             implicatedFiles: [],
+            localizedTargets: [],
+            selectedSnippets: [],
+            selectedRanges: [],
+            evidenceToSnippetLinks: [],
             selectedVerificationSignals: [],
+            localizationSummary: null,
             refinementContextSummary: null,
             recentHistory: {
               timeline: [],
@@ -498,7 +518,12 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       refinementInputSummary: patchPreview.refinementInputSummary ?? null,
       selectedEvidence: patchPreview.selectedEvidence ?? [],
       implicatedFiles: patchPreview.implicatedFiles ?? [],
+      localizedTargets: patchPreview.localizedTargets ?? [],
+      selectedSnippets: patchPreview.selectedSnippets ?? [],
+      selectedRanges: patchPreview.selectedRanges ?? [],
+      evidenceToSnippetLinks: patchPreview.evidenceToSnippetLinks ?? [],
       selectedVerificationSignals: patchPreview.selectedVerificationSignals ?? [],
+      localizationSummary: patchPreview.localizationSummary ?? null,
       refinementContextSummary: patchPreview.refinementContextSummary ?? null,
       refinementAttempted: patchPreview.refinementAttempted ?? false,
       moreActionBlocked: patchPreview.controlModel?.escalationDecision?.blocked ?? false,

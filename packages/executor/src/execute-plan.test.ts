@@ -181,7 +181,47 @@ test("executePlan carries targeted refinement evidence into traces", async () =>
           }
         ],
         implicatedFiles: [helperPath],
+        localizedTargets: [
+          {
+            filePath: helperPath,
+            snippet: "export const validate = () => true;",
+            startLine: 1,
+            endLine: 1,
+            approximate: false,
+            confidence: 0.9,
+            summary: "Terminal verification pointed at auth.ts:1.",
+            evidenceKinds: ["terminal_output"]
+          }
+        ],
+        selectedSnippets: [
+          {
+            filePath: helperPath,
+            snippet: "export const validate = () => true;",
+            startLine: 1,
+            endLine: 1,
+            approximate: false
+          }
+        ],
+        selectedRanges: [
+          {
+            filePath: helperPath,
+            startLine: 1,
+            endLine: 1,
+            approximate: false,
+            reason: "Terminal verification pointed at auth.ts:1."
+          }
+        ],
+        evidenceToSnippetLinks: [
+          {
+            evidenceKind: "terminal_output",
+            filePath: helperPath,
+            startLine: 1,
+            endLine: 1,
+            summary: "Terminal verification pointed at auth.ts:1."
+          }
+        ],
         selectedVerificationSignals: ["pnpm test failed in auth suite"],
+        localizationSummary: "Localized 1 snippet target: auth.ts:1.",
         refinementContextSummary: "Keep auth.ts in scope and center the retry on the auth assertion failure.",
         traceIds: ["verify-auth"]
       }
@@ -189,6 +229,8 @@ test("executePlan carries targeted refinement evidence into traces", async () =>
   });
 
   assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "targeted_refinement"), true);
+  assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "precision_localization"), true);
   assert.equal(result.executionTrace.targetedRefinement?.implicatedFiles.includes(helperPath), true);
+  assert.equal(result.executionTrace.targetedRefinement?.selectedSnippets[0]?.startLine, 1);
   assert.equal(result.contextTrace.targetedRefinement?.selectedEvidence[0]?.summary.includes("auth.ts"), true);
 });

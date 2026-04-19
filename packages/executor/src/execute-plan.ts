@@ -227,6 +227,16 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
       source: "refinement" as const,
       priority: Math.max(6, 10 - index)
     })),
+    ...(targetedRefinement?.localizedTargets ?? []).map((item, index) => ({
+      text: `${item.filePath}:${item.startLine ?? "?"}-${item.endLine ?? item.startLine ?? "?"} ${item.summary}`,
+      source: "refinement" as const,
+      priority: Math.max(7, 11 - index)
+    })),
+    ...(targetedRefinement?.selectedSnippets ?? []).map((item, index) => ({
+      text: `${item.filePath}:${item.startLine ?? "?"} ${item.snippet}`,
+      source: "refinement" as const,
+      priority: Math.max(6, 10 - index)
+    })),
     ...repoIntelligenceContext.split("\n")
       .filter((line) => line.trim() && !line.includes("No repo-intelligence"))
       .map((line, index) => ({ text: line, source: "repo" as const, priority: Math.max(1, 6 - index) })),
@@ -245,6 +255,11 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
 
   const fileCandidates = [
     { path: input.entryFile, source: "entry" as const, score: 10 },
+    ...(targetedRefinement?.localizedTargets ?? []).map((target, index) => ({
+      path: target.filePath,
+      source: "refinement" as const,
+      score: Math.max(7, 11 - index)
+    })),
     ...(targetedRefinement?.implicatedFiles ?? []).map((filePath, index) => ({
       path: filePath,
       source: "refinement" as const,
@@ -288,6 +303,14 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
         ...targetedRefinement.selectedVerificationSignals.slice(0, 2)
       ]
     });
+    if (targetedRefinement.localizedTargets.length > 0) {
+      controlModelDecisions.push({
+        stage: "precision_localization",
+        selectedWorkflow: input.controlModel?.workflow,
+        summary: targetedRefinement.localizationSummary,
+        rationale: targetedRefinement.localizedTargets.slice(0, 2).map((target) => target.summary)
+      });
+    }
   }
   if (escalationDecision) {
     controlModelDecisions.push({
