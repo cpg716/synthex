@@ -62,7 +62,13 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+      payload: {
+        repoPath,
+        task: "task",
+        workflowProfile: "bugfix",
+        entryFile,
+        verificationCommand: `${process.execPath} -e "console.log('route-focused-pass:' + process.argv[1])" "{filePath}"`
+      }
     });
     assert.equal(planned.statusCode, 200);
     const body = planned.json() as any;
@@ -177,7 +183,13 @@ test("session resume reports partial multi-file apply conflict details", async (
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+      payload: {
+        repoPath,
+        task: "task",
+        workflowProfile: "bugfix",
+        entryFile,
+        verificationCommand: `${process.execPath} -e "console.log('route-focused-pass:' + process.argv[1])" "{filePath}"`
+      }
     });
     const body = planned.json() as any;
     const sessionId = body.sessionId as string;
@@ -297,7 +309,13 @@ test("session repreview endpoint only regenerates unresolved files once", async 
     const planned = await app.inject({
       method: "POST",
       url: "/tasks/plan",
-      payload: { repoPath, task: "task", workflowProfile: "bugfix", entryFile }
+      payload: {
+        repoPath,
+        task: "task",
+        workflowProfile: "bugfix",
+        entryFile,
+        verificationCommand: `${process.execPath} -e "console.log('route-focused-pass:' + process.argv[1])" "{filePath}"`
+      }
     });
     const body = planned.json() as any;
     const sessionId = body.sessionId as string;
@@ -465,9 +483,12 @@ test("session remediation endpoints support file-scoped reapproval and apply", a
     assert.equal(apply.statusCode, 200);
     const applyBody = apply.json() as any;
     assert.equal(applyBody.applyOutcome?.status, "applied");
+    assert.ok(applyBody.remediationVerification);
     assert.deepEqual(applyBody.remediation?.unresolvedFiles, []);
     assert.equal(applyBody.remediationFiles[0]?.followUp?.approval?.status, "applied");
     assert.equal(applyBody.remediationFiles[0]?.followUp?.applyOutcome?.status, "applied");
+    assert.ok(applyBody.remediationFiles[0]?.followUp?.verification?.status);
+    assert.equal(applyBody.remediationFiles[0]?.followUp?.resolved, true);
     assert.equal((await fs.readFile(entryFile, "utf8")).includes("const z = 2;"), true);
     assert.equal(await fs.readFile(helperFile, "utf8"), "export const helper = 2;\n");
 

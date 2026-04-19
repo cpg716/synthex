@@ -31,7 +31,8 @@ export interface ControlModelDecisionTrace {
     | "partial_conflict_remediation"
     | "repreview_generation"
     | "remediation_reapproval"
-    | "remediation_second_apply";
+    | "remediation_second_apply"
+    | "remediation_reverification";
   summary: string;
   rationale: string[];
   selectedWorkflow?: WorkflowKind;
@@ -63,4 +64,5 @@ export interface ContextTrace {
   targetedRefinement: TargetedRefinementInputBundle | null;
   remediationSummary?: string | null;
   rePreviewSummary?: string | null;
+  remediationVerificationSummary?: string | null;
 }

@@ -447,6 +447,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         status: applied.session.status,
         message: applied.applyOutcome.summary,
         applyOutcome: applied.applyOutcome,
+        remediationVerification: applied.session.latestResult?.remediation?.remediationFiles.find((item) => item.filePath === body.filePath)?.followUp.verification ?? null,
         remediation: applied.session.latestResult?.remediation ?? null,
         remediationSummary: applied.session.latestResult?.remediation?.summary ?? null,
         remediationFiles: applied.session.latestResult?.remediation?.remediationFiles ?? [],

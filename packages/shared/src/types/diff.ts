@@ -121,12 +121,29 @@ export interface PatchRemediationApplyOutcome {
   source: "patch-remediation-apply-v1";
 }
 
+export interface PatchRemediationVerification {
+  filePath: string;
+  modesUsed: Array<"terminal" | "browser">;
+  attempted: boolean;
+  status: "pass" | "fail" | "partial" | "blocked" | "not_available";
+  summary: string;
+  evidenceSummary?: string;
+  resolved: boolean;
+  terminalCommand?: string;
+  terminalTraceId?: string | null;
+  browserUrl?: string | null;
+  browserTraceId?: string | null;
+  source: "patch-remediation-verification-v1";
+}
+
 export interface PatchRemediationFollowUp {
   filePath: string;
   sourcePatch: FilePatchPreviewEntry | null;
   approval: PatchRemediationApprovalState;
   secondApplyAllowed: boolean;
   applyOutcome: PatchRemediationApplyOutcome | null;
+  verification: PatchRemediationVerification | null;
+  resolved: boolean;
   rationale: string;
 }
 

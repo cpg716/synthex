@@ -348,6 +348,21 @@ export interface PatchRemediationApplyOutcomeShape {
   source: "patch-remediation-apply-v1";
 }
 
+export interface PatchRemediationVerificationShape {
+  filePath: string;
+  modesUsed: Array<"terminal" | "browser">;
+  attempted: boolean;
+  status: "pass" | "fail" | "partial" | "blocked" | "not_available";
+  summary: string;
+  evidenceSummary?: string;
+  resolved: boolean;
+  terminalCommand?: string;
+  terminalTraceId?: string | null;
+  browserUrl?: string | null;
+  browserTraceId?: string | null;
+  source: "patch-remediation-verification-v1";
+}
+
 export interface PatchRemediationFollowUpShape {
   filePath: string;
   sourcePatch: {
@@ -367,6 +382,8 @@ export interface PatchRemediationFollowUpShape {
   approval: PatchRemediationApprovalStateShape;
   secondApplyAllowed: boolean;
   applyOutcome: PatchRemediationApplyOutcomeShape | null;
+  verification: PatchRemediationVerificationShape | null;
+  resolved: boolean;
   rationale: string;
 }
 
@@ -388,7 +405,7 @@ export interface ExecutionTraceShape {
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
   controlModelDecisions: Array<{
-    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation" | "remediation_reapproval" | "remediation_second_apply";
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation" | "remediation_reapproval" | "remediation_second_apply" | "remediation_reverification";
     summary: string;
     rationale: string[];
     selectedWorkflow?: WorkflowKind;
@@ -409,6 +426,7 @@ export interface ContextTraceShape {
   targetedRefinement: TargetedRefinementInputBundleShape | null;
   remediationSummary?: string | null;
   rePreviewSummary?: string | null;
+  remediationVerificationSummary?: string | null;
 }
 
 export interface TerminalVerificationShape {
@@ -513,6 +531,7 @@ export interface SessionAttemptShape {
   escalationSummary?: string;
   remediationSummary?: string;
   rePreviewSummary?: string;
+  remediationVerificationSummary?: string;
   blockedReason?: string;
 }
 

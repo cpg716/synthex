@@ -22,6 +22,7 @@ import type {
   PatchRePreviewResult,
   PatchRemediationApplyOutcome,
   PatchRemediationApprovalState,
+  PatchRemediationVerification,
   PatchRemediationSummary,
   PatchPreview,
   PatchApplyResult,
@@ -135,6 +136,7 @@ export interface SessionAttemptRecord {
   escalationSummary?: string;
   remediationSummary?: string;
   rePreviewSummary?: string;
+  remediationVerificationSummary?: string;
   blockedReason?: string;
 }
 
@@ -338,6 +340,21 @@ const patchRemediationSummarySchema = z.object({
         traceId: z.string(),
         source: z.literal("patch-remediation-apply-v1")
       }).nullable(),
+      verification: z.object({
+        filePath: z.string(),
+        modesUsed: z.array(z.enum(["terminal", "browser"])),
+        attempted: z.boolean(),
+        status: z.enum(["pass", "fail", "partial", "blocked", "not_available"]),
+        summary: z.string(),
+        evidenceSummary: z.string().optional(),
+        resolved: z.boolean(),
+        terminalCommand: z.string().optional(),
+        terminalTraceId: z.string().nullable().optional(),
+        browserUrl: z.string().nullable().optional(),
+        browserTraceId: z.string().nullable().optional(),
+        source: z.literal("patch-remediation-verification-v1")
+      }).nullable().optional(),
+      resolved: z.boolean().optional(),
       rationale: z.string()
     }).optional()
   })),
@@ -405,6 +422,7 @@ const sessionAttemptRecordSchema = z.object({
   escalationSummary: z.string().optional(),
   remediationSummary: z.string().optional(),
   rePreviewSummary: z.string().optional(),
+  remediationVerificationSummary: z.string().optional(),
   blockedReason: z.string().optional()
 });
 
@@ -575,6 +593,54 @@ function uniqueStrings(values: Array<string | undefined | null>): string[] {
         .map((value) => value.trim())
     )
   );
+}
+
+function isUiLikeFile(filePath: string): boolean {
+  return /(?:^|\/)(ui|components?|pages?|screens?|views?)\b/i.test(filePath)
+    || /\.(tsx|jsx|html|css|scss|less|vue|svelte)$/i.test(filePath);
+}
+
+function buildFocusedVerificationCommand(template: string | undefined, repoPath: string, filePath: string): string | null {
+  if (!template?.trim()) {
+    return null;
+  }
+
+  const relativeFilePath = path.relative(repoPath, filePath) || path.basename(filePath);
+  const replacements: Record<string, string> = {
+    "{filePath}": filePath,
+    "{relativeFilePath}": relativeFilePath,
+    "{fileName}": path.basename(filePath)
+  };
+
+  let output = template;
+  let replaced = false;
+  for (const [token, value] of Object.entries(replacements)) {
+    if (output.includes(token)) {
+      output = output.split(token).join(value);
+      replaced = true;
+    }
+  }
+
+  return replaced ? output : null;
+}
+
+function summarizeVerificationOutput(result: VerificationResult): string {
+  const bits = [
+    result.summary,
+    result.stderr.trim(),
+    result.stdout.trim()
+  ].filter(Boolean);
+  return truncateText(bits.join(" | "), MAX_SUMMARY_LENGTH);
+}
+
+function summarizeBrowserVerification(result: BrowserVerificationResult): string {
+  const bits = [
+    result.pageStateSummary,
+    result.error ?? "",
+    result.title ? `title=${result.title}` : "",
+    result.status !== null ? `status=${result.status}` : ""
+  ].filter(Boolean);
+  return truncateText(bits.join(" | "), MAX_SUMMARY_LENGTH);
 }
 
 function getGovernorActionKey(approval: Pick<PendingApproval, "action" | "governorActionKey">): string {
@@ -969,6 +1035,7 @@ function buildPatchRemediationSummary(input: {
     const prior = priorByFile.get(result.filePath);
     const sourcePatch = getRemediationPatchEntry(input.rePreviewResult, result.filePath) ?? prior?.followUp?.sourcePatch ?? null;
     const applyOutcome = prior?.followUp?.applyOutcome ?? null;
+    const verification = prior?.followUp?.verification ?? null;
     const approval = getRemediationApprovalForFile(input.pendingApprovals ?? [], result.filePath);
     const approvalState = describeRemediationApprovalState({
       approval,
@@ -976,15 +1043,23 @@ function buildPatchRemediationSummary(input: {
       applyOutcome
     });
     const secondApplyAllowed = approvalState.status === "approved" && applyOutcome === null && sourcePatch !== null;
+    const resolved = applyOutcome?.status === "applied" && (verification?.resolved ?? false);
     const evidenceBits = [
       result.matchCount !== null ? `anchor matches=${result.matchCount}` : null,
       entry ? `preview confidence=${entry.confidence.toFixed(2)}` : null,
       entry?.rationale ? `preview rationale=${truncateText(entry.rationale, 80)}` : null,
       sourcePatch ? `focused preview confidence=${sourcePatch.confidence.toFixed(2)}` : null,
-      applyOutcome ? `second apply=${applyOutcome.status}` : null
+      applyOutcome ? `second apply=${applyOutcome.status}` : null,
+      verification ? `focused verification=${verification.status}` : null
     ].filter(Boolean);
-    const suggestedNextStep = applyOutcome?.status === "applied"
+    const suggestedNextStep = resolved
       ? "No further remediation is needed for this file."
+      : applyOutcome?.status === "applied" && verification?.status === "fail"
+        ? "Focused re-verification failed, so this file still needs attention before another bounded remediation step."
+      : applyOutcome?.status === "applied" && verification?.status === "partial"
+        ? "Focused re-verification was only partially conclusive; review the bounded evidence before proceeding."
+      : applyOutcome?.status === "applied" && verification?.status === "blocked"
+        ? "Focused re-verification was blocked by policy, so Synthex stopped without broadening scope."
       : !sourcePatch
         ? details.nextStep
         : secondApplyAllowed
@@ -996,8 +1071,12 @@ function buildPatchRemediationSummary(input: {
               : approvalState.status === "cancelled"
                 ? "Request a new file-scoped approval only if this focused patch should still be applied."
                 : "Request file-scoped approval for this focused re-preview patch.";
-    const rationale = applyOutcome?.status === "applied"
+    const rationale = resolved
       ? "A focused remediation patch was applied safely for this unresolved file."
+      : applyOutcome?.status === "applied" && verification
+        ? verification.status === "not_available"
+          ? "The focused remediation patch was applied safely and no safe file-scoped verification path was available."
+          : `The focused remediation patch was applied, but bounded re-verification finished as ${verification.status}.`
       : secondApplyAllowed
         ? "This file has an approved focused patch and can be applied without reopening the original patch set."
         : approvalState.status === "pending"
@@ -1011,7 +1090,9 @@ function buildPatchRemediationSummary(input: {
       conflictKind: result.conflictKind ?? null,
       refusalReason: result.reason,
       explanation: applyOutcome?.status === "applied"
-        ? "The unresolved file was completed through the focused remediation apply path."
+        ? resolved
+          ? "The unresolved file was completed through the focused remediation apply path."
+          : "The focused remediation patch applied, but bounded re-verification did not fully resolve the file."
         : details.explanation,
       suggestedNextStep,
       rePreviewAllowed: !input.rePreviewResult && details.rePreviewAllowed,
@@ -1022,16 +1103,18 @@ function buildPatchRemediationSummary(input: {
         approval: approvalState,
         secondApplyAllowed,
         applyOutcome,
+        verification,
+        resolved,
         rationale: truncateText(rationale, MAX_SUMMARY_LENGTH)
       }
     };
   });
 
   const resolvedRemediationFiles = remediationFiles
-    .filter((item) => item.followUp.applyOutcome?.status === "applied")
+    .filter((item) => item.followUp.resolved)
     .map((item) => item.filePath);
   const unresolvedFiles = remediationFiles
-    .filter((item) => item.followUp.applyOutcome?.status !== "applied")
+    .filter((item) => !item.followUp.resolved)
     .map((item) => item.filePath);
   const rePreviewAvailable = !input.rePreviewResult && remediationFiles.some((item) => item.rePreviewAllowed);
   const summary = unresolvedFiles.length === 0
@@ -1078,6 +1161,269 @@ function buildRefinementAndEscalationForStop(session: TaskSessionRecord, input: 
     refinementDecision
   });
   return { refinementDecision, escalationDecision };
+}
+
+async function runFileScopedRemediationVerification(input: {
+  session: TaskSessionRecord;
+  filePath: string;
+  approval: PendingApproval;
+  attemptNumber: number;
+}): Promise<PatchRemediationVerification> {
+  const terminalCommand = buildFocusedVerificationCommand(
+    input.session.defaultVerificationCommand,
+    input.session.repoPath,
+    input.filePath
+  );
+  const browserInput = input.session.defaultBrowserVerification && isUiLikeFile(input.filePath)
+    ? input.session.defaultBrowserVerification
+    : null;
+  const modesUsed: Array<"terminal" | "browser"> = [];
+  let terminalTraceId: string | null = null;
+  let browserTraceId: string | null = null;
+  let terminalResult: VerificationResult | null = null;
+  let browserResult: BrowserVerificationResult | null = null;
+  let blocked = false;
+
+  if (!terminalCommand && !browserInput) {
+    return {
+      filePath: input.filePath,
+      modesUsed: [],
+      attempted: false,
+      status: "not_available",
+      summary: `No safe file-scoped verification path is configured for ${compactPath(input.filePath)}.`,
+      evidenceSummary: "No placeholder-based terminal command or focused browser target was available.",
+      resolved: true,
+      terminalCommand: undefined,
+      terminalTraceId: null,
+      browserUrl: null,
+      browserTraceId: null,
+      source: "patch-remediation-verification-v1"
+    };
+  }
+
+  if (terminalCommand) {
+    terminalTraceId = `${input.approval.traceId}-remediation-verify-terminal`;
+    const decision = input.session.governor.evaluateAction({
+      traceId: terminalTraceId,
+      sessionId: input.session.id,
+      action: "run_verification_command"
+    });
+    input.session.latestResult?.executionTrace?.toolDecisions.push({
+      traceId: decision.traceId,
+      action: decision.action,
+      risk: decision.risk,
+      result: decision.result,
+      reason: decision.reason
+    });
+
+    if (decision.result !== "auto-approved") {
+      blocked = true;
+      recordTimelineEvent(input.session, {
+        type: "terminal_verification_run",
+        summary: "Focused terminal verification blocked by policy.",
+        payload: {
+          scope: "remediation_file",
+          filePath: input.filePath,
+          command: terminalCommand,
+          result: decision.result
+        },
+        traceIds: [decision.traceId],
+        attemptNumber: input.attemptNumber
+      });
+    } else {
+      modesUsed.push("terminal");
+      const focusedTerminalTraceId = terminalTraceId;
+      try {
+        terminalResult = await runVerificationCommand({
+          traceId: focusedTerminalTraceId!,
+          cwd: input.session.repoPath,
+          command: terminalCommand
+        });
+      } catch (error) {
+        terminalResult = {
+          command: terminalCommand,
+          cwd: input.session.repoPath,
+          stdout: "",
+          stderr: error instanceof Error ? error.message : "Unknown verification error.",
+          exitCode: null,
+          timedOut: false,
+          success: false,
+          summary: "Focused verification command could not be executed safely.",
+          trace: {
+            traceId: focusedTerminalTraceId!,
+            action: "run_verification_command",
+            outputTruncated: false,
+            durationMs: 0
+          }
+        };
+      }
+      recordTimelineEvent(input.session, {
+        type: "terminal_verification_run",
+        summary: terminalResult.success
+          ? `Focused terminal verification passed for ${compactPath(input.filePath)}.`
+          : `Focused terminal verification failed for ${compactPath(input.filePath)}.`,
+        payload: {
+          scope: "remediation_file",
+          filePath: input.filePath,
+          command: terminalCommand,
+          success: terminalResult.success,
+          exitCode: terminalResult.exitCode,
+          timedOut: terminalResult.timedOut
+        },
+        traceIds: uniqueStrings([terminalTraceId]),
+        attemptNumber: input.attemptNumber
+      });
+    }
+  }
+
+  if (browserInput) {
+    const browserTraceBase = `${input.approval.traceId}-remediation-browser`;
+    const openDecision = input.session.governor.evaluateAction({
+      traceId: `${browserTraceBase}-open`,
+      sessionId: input.session.id,
+      action: "open_page"
+    });
+    const inspectDecision = input.session.governor.evaluateAction({
+      traceId: `${browserTraceBase}-inspect`,
+      sessionId: input.session.id,
+      action: "inspect_page"
+    });
+    const runDecision = input.session.governor.evaluateAction({
+      traceId: `${browserTraceBase}-run`,
+      sessionId: input.session.id,
+      action: "run_browser_verification"
+    });
+    for (const item of [openDecision, inspectDecision, runDecision]) {
+      input.session.latestResult?.executionTrace?.toolDecisions.push({
+        traceId: item.traceId,
+        action: item.action,
+        risk: item.risk,
+        result: item.result,
+        reason: item.reason
+      });
+    }
+
+    if (openDecision.result !== "auto-approved" || inspectDecision.result !== "auto-approved" || runDecision.result !== "auto-approved") {
+      blocked = true;
+      recordTimelineEvent(input.session, {
+        type: "browser_verification_run",
+        summary: "Focused browser verification blocked by policy.",
+        payload: {
+          scope: "remediation_file",
+          filePath: input.filePath,
+          url: browserInput.url,
+          openResult: openDecision.result,
+          inspectResult: inspectDecision.result,
+          runResult: runDecision.result
+        },
+        traceIds: uniqueStrings([openDecision.traceId, inspectDecision.traceId, runDecision.traceId]),
+        attemptNumber: input.attemptNumber
+      });
+    } else {
+      modesUsed.push("browser");
+      browserTraceId = runDecision.traceId;
+      const focusedBrowserTraceId = browserTraceId;
+      try {
+        browserResult = await runBrowserVerification(focusedBrowserTraceId!, browserInput);
+      } catch (error) {
+        browserResult = {
+          url: browserInput.url,
+          finalUrl: browserInput.url,
+          status: null,
+          success: false,
+          title: null,
+          pageStateSummary: "Focused browser verification failed to execute.",
+          pageState: {
+            headings: [],
+            links: [],
+            textSnippet: ""
+          },
+          error: error instanceof Error ? error.message : "Unknown browser verification error.",
+          trace: {
+            traceId: focusedBrowserTraceId!,
+            action: "run_browser_verification",
+            outputTruncated: false,
+            durationMs: 0
+          }
+        };
+      }
+      recordTimelineEvent(input.session, {
+        type: "browser_verification_run",
+        summary: browserResult.success
+          ? `Focused browser verification passed for ${compactPath(input.filePath)}.`
+          : `Focused browser verification failed for ${compactPath(input.filePath)}.`,
+        payload: {
+          scope: "remediation_file",
+          filePath: input.filePath,
+          url: browserInput.url,
+          success: browserResult.success,
+          status: browserResult.status
+        },
+        traceIds: uniqueStrings([browserTraceId]),
+        attemptNumber: input.attemptNumber
+      });
+    }
+  }
+
+  const anyFail = Boolean((terminalResult && !terminalResult.success) || (browserResult && !browserResult.success));
+  const attempted = modesUsed.length > 0;
+  const status: PatchRemediationVerification["status"] = anyFail
+    ? "fail"
+    : attempted && blocked
+      ? "partial"
+      : attempted
+        ? "pass"
+        : blocked
+          ? "blocked"
+          : "not_available";
+  const summary = status === "pass"
+    ? `Focused re-verification passed for ${compactPath(input.filePath)}.`
+    : status === "fail"
+      ? `Focused re-verification failed for ${compactPath(input.filePath)}.`
+      : status === "partial"
+        ? `Focused re-verification was only partially completed for ${compactPath(input.filePath)}.`
+      : status === "blocked"
+        ? `Focused re-verification was blocked for ${compactPath(input.filePath)}.`
+        : `No safe focused re-verification path was available for ${compactPath(input.filePath)}.`;
+  const evidenceSummary = truncateText(
+    [
+      terminalResult ? summarizeVerificationOutput(terminalResult) : null,
+      browserResult ? summarizeBrowserVerification(browserResult) : null,
+      blocked && !attempted ? "Verification was blocked by policy." : null
+    ].filter(Boolean).join(" | "),
+    MAX_SUMMARY_LENGTH
+  );
+
+  recordTimelineEvent(input.session, {
+    type: "verification_result_aggregated",
+    summary,
+    payload: {
+      scope: "remediation_file",
+      filePath: input.filePath,
+      overallStatus: status,
+      modes: modesUsed.join(", ") || "none"
+    },
+    traceIds: uniqueStrings([
+      terminalResult?.trace.traceId ?? terminalTraceId,
+      browserResult?.trace.traceId ?? browserTraceId
+    ]),
+    attemptNumber: input.attemptNumber
+  });
+
+  return {
+    filePath: input.filePath,
+    modesUsed,
+    attempted,
+    status,
+    summary,
+    evidenceSummary: evidenceSummary || undefined,
+    resolved: status === "pass" || status === "not_available",
+    terminalCommand: terminalCommand ?? undefined,
+    terminalTraceId,
+    browserUrl: browserInput?.url ?? null,
+    browserTraceId,
+    source: "patch-remediation-verification-v1"
+  };
 }
 
 function pushBounded<T>(items: T[], next: T, maxItems: number): void {
@@ -1128,7 +1474,7 @@ function updateAttempt(
   patch: Partial<
     Pick<
       SessionAttemptRecord,
-      "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "refinementInputSummary" | "escalationSummary" | "remediationSummary" | "rePreviewSummary" | "blockedReason"
+      "status" | "outcome" | "completedAt" | "refinementAttempted" | "refinementSummary" | "refinementInputSummary" | "escalationSummary" | "remediationSummary" | "rePreviewSummary" | "remediationVerificationSummary" | "blockedReason"
     >
   > & { traceIds?: string[] }
 ): void {
@@ -1163,6 +1509,9 @@ function updateAttempt(
   }
   if (patch.rePreviewSummary) {
     attempt.rePreviewSummary = truncateText(patch.rePreviewSummary, MAX_SUMMARY_LENGTH);
+  }
+  if (patch.remediationVerificationSummary) {
+    attempt.remediationVerificationSummary = truncateText(patch.remediationVerificationSummary, MAX_SUMMARY_LENGTH);
   }
   if (patch.blockedReason) {
     attempt.blockedReason = truncateText(patch.blockedReason, MAX_SUMMARY_LENGTH);
@@ -2674,6 +3023,7 @@ export async function applyRemediationFile(
   });
 
   let applyOutcome: PatchRemediationApplyOutcome;
+  let remediationVerification: PatchRemediationVerification | null = null;
   if (decision.result !== "auto-approved") {
     applyOutcome = {
       filePath: input.filePath,
@@ -2704,6 +3054,12 @@ export async function applyRemediationFile(
     if (fileResult.status === "applied") {
       approval.status = "applied";
       approval.decidedAt = nowIso();
+      remediationVerification = await runFileScopedRemediationVerification({
+        session,
+        filePath: input.filePath,
+        approval,
+        attemptNumber: applyAttempt.attemptNumber
+      });
     }
   }
 
@@ -2718,6 +3074,8 @@ export async function applyRemediationFile(
                 followUp: {
                   ...item.followUp,
                   applyOutcome,
+                  verification: remediationVerification,
+                  resolved: remediationVerification?.resolved ?? false,
                   secondApplyAllowed: false
                 }
               }
@@ -2739,6 +3097,17 @@ export async function applyRemediationFile(
     summary: applyOutcome.summary,
     rationale: [applyOutcome.reason]
   });
+  if (remediationVerification) {
+    session.latestResult.executionTrace?.controlModelDecisions.push({
+      stage: "remediation_reverification",
+      selectedWorkflow: session.latestResult.workflowProfile.name,
+      summary: remediationVerification.summary,
+      rationale: [remediationVerification.evidenceSummary ?? remediationVerification.summary]
+    });
+  }
+  if (session.latestResult.contextTrace) {
+    session.latestResult.contextTrace.remediationVerificationSummary = remediationVerification?.summary ?? null;
+  }
   recordTimelineEvent(session, {
     type: "patch_applied",
     summary: applyOutcome.summary,
@@ -2753,13 +3122,24 @@ export async function applyRemediationFile(
     attemptNumber: applyAttempt.attemptNumber
   });
   updateAttempt(session, applyAttempt.attemptNumber, {
-    status: applyOutcome.status === "applied" ? "applied" : "blocked",
-    outcome: applyOutcome.summary,
+    status: applyOutcome.status === "applied" && (remediationVerification?.status === "fail" || remediationVerification?.status === "partial" || remediationVerification?.status === "blocked")
+      ? "blocked"
+      : applyOutcome.status === "applied"
+        ? "applied"
+        : "blocked",
+    outcome: remediationVerification
+      ? `${applyOutcome.summary} ${remediationVerification.summary}`
+      : applyOutcome.summary,
     completedAt: nowIso(),
     traceIds: [traceId],
     remediationSummary: remediation?.summary,
     rePreviewSummary: session.latestResult.rePreviewResult?.summary,
-    blockedReason: applyOutcome.status === "applied" ? undefined : applyOutcome.reason
+    remediationVerificationSummary: remediationVerification?.summary,
+    blockedReason: applyOutcome.status !== "applied"
+      ? applyOutcome.reason
+      : remediationVerification && !remediationVerification.resolved
+        ? remediationVerification.summary
+        : undefined
   });
 
   session.status = remediation?.unresolvedFiles.length ? "active" : "applied";

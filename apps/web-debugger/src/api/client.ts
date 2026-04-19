@@ -234,6 +234,21 @@ export interface PlanResponse {
           traceId: string;
           source: "patch-remediation-apply-v1";
         } | null;
+        verification: {
+          filePath: string;
+          modesUsed: Array<"terminal" | "browser">;
+          attempted: boolean;
+          status: "pass" | "fail" | "partial" | "blocked" | "not_available";
+          summary: string;
+          evidenceSummary?: string;
+          resolved: boolean;
+          terminalCommand?: string;
+          terminalTraceId?: string | null;
+          browserUrl?: string | null;
+          browserTraceId?: string | null;
+          source: "patch-remediation-verification-v1";
+        } | null;
+        resolved: boolean;
         rationale: string;
       };
     }>;
@@ -364,7 +379,7 @@ export interface PlanResponse {
       reason: string;
     }>;
     controlModelDecisions: Array<{
-      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation";
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy" | "refinement_decision" | "targeted_refinement" | "precision_localization" | "patch_escalation" | "partial_conflict_remediation" | "repreview_generation" | "remediation_reapproval" | "remediation_second_apply" | "remediation_reverification";
       summary: string;
       rationale: string[];
       selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
@@ -384,6 +399,7 @@ export interface PlanResponse {
     targetedRefinement: NonNullable<PlanResponse["targetedRefinement"]>;
     remediationSummary?: string | null;
     rePreviewSummary?: string | null;
+    remediationVerificationSummary?: string | null;
   } | null;
   toolGovernorAudit?: Array<{
     traceId: string;
@@ -463,6 +479,7 @@ export interface SessionAttempt {
   escalationSummary?: string;
   remediationSummary?: string;
   rePreviewSummary?: string;
+  remediationVerificationSummary?: string;
   blockedReason?: string;
 }
 
@@ -709,6 +726,7 @@ export async function applyRemediationPreview(sessionId: string, filePath: strin
   status: string;
   message: string;
   applyOutcome: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["applyOutcome"]>;
+  remediationVerification: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["verification"]> | null;
   remediation: PlanResponse["remediation"];
   remediationSummary: string | null;
   remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];
@@ -735,6 +753,7 @@ export async function applyRemediationPreview(sessionId: string, filePath: strin
     status: string;
     message: string;
     applyOutcome: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["applyOutcome"]>;
+    remediationVerification: NonNullable<NonNullable<PlanResponse["remediation"]>["remediationFiles"][number]["followUp"]["verification"]> | null;
     remediation: PlanResponse["remediation"];
     remediationSummary: string | null;
     remediationFiles: NonNullable<PlanResponse["remediation"]>["remediationFiles"];

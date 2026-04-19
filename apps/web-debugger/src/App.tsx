@@ -251,6 +251,7 @@ export default function App() {
                       <p><strong>Escalation:</strong> {attempt.escalationSummary ?? "none"}</p>
                       <p><strong>Remediation:</strong> {attempt.remediationSummary ?? "none"}</p>
                       <p><strong>Re-preview:</strong> {attempt.rePreviewSummary ?? "none"}</p>
+                      <p><strong>Remediation Verification:</strong> {attempt.remediationVerificationSummary ?? "none"}</p>
                       {attempt.blockedReason && <p><strong>Blocked Reason:</strong> {attempt.blockedReason}</p>}
                       <p><strong>Started:</strong> {attempt.startedAt}</p>
                       <p><strong>Updated:</strong> {attempt.updatedAt}</p>
@@ -422,6 +423,7 @@ export default function App() {
                       <p><strong>Approval State:</strong> {item.followUp?.approval?.status ?? "unknown"}</p>
                       <p><strong>Approval Summary:</strong> {item.followUp?.approval?.summary ?? "none"}</p>
                       <p><strong>Second Apply Allowed:</strong> {item.followUp?.secondApplyAllowed ? "yes" : "no"}</p>
+                      <p><strong>Resolved:</strong> {item.followUp?.resolved ? "yes" : "no"}</p>
                       <p><strong>Follow-up Rationale:</strong> {item.followUp?.rationale ?? "none"}</p>
                       {item.evidenceSummary && <p><strong>Evidence:</strong> {item.evidenceSummary}</p>}
                       {item.followUp?.sourcePatch && (
@@ -434,6 +436,18 @@ export default function App() {
                         <div>
                           <p><strong>Second Apply Outcome:</strong> {item.followUp.applyOutcome.summary}</p>
                           <pre>{JSON.stringify(item.followUp.applyOutcome, null, 2)}</pre>
+                        </div>
+                      )}
+                      {item.followUp?.verification && (
+                        <div>
+                          <p><strong>Focused Re-Verification:</strong> {item.followUp.verification.summary}</p>
+                          <p><strong>Status:</strong> {item.followUp.verification.status}</p>
+                          <p><strong>Modes:</strong> {item.followUp.verification.modesUsed.join(", ") || "none"}</p>
+                          <p><strong>Resolved:</strong> {item.followUp.verification.resolved ? "yes" : "no"}</p>
+                          {item.followUp.verification.evidenceSummary && (
+                            <p><strong>Verification Evidence:</strong> {item.followUp.verification.evidenceSummary}</p>
+                          )}
+                          <pre>{JSON.stringify(item.followUp.verification, null, 2)}</pre>
                         </div>
                       )}
                       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>

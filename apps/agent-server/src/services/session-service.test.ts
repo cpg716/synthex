@@ -424,8 +424,243 @@ test("requestRemediationApproval and applyRemediationFile complete a single unre
   assert.equal(latest?.remediation?.summary, "All previously unresolved files are now applied.");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.approval.status, "applied");
   assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.applyOutcome?.status, "applied");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "not_available");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, true);
   assert.equal(getSessionTimeline(session.id).some((event) => event.type === "remediation_apply_started"), true);
   assert.equal(getSessionAttempts(session.id).some((attempt) => attempt.trigger === "remediation_reapproval"), true);
+});
+
+test("file-scoped remediation verification passes with a placeholder-based terminal command", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-verify-pass-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile,
+    verificationCommand: `${process.execPath} -e "const target=process.argv[1]; console.log('focused-pass:' + target)" "{filePath}"`
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-verify-pass"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-remediation-verify-pass-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  await decideApproval(session.id, remediationApproval.id, "approve");
+
+  await applyRemediationFile(session.id, { filePath: helperFile });
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "pass");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.attempted, true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed[0], "terminal");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.resolved, true);
+  assert.equal(getSessionAttempts(session.id).some((attempt) => attempt.remediationVerificationSummary?.includes("Focused re-verification passed")), true);
+});
+
+test("file-scoped remediation verification fails when the focused check fails", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-verify-fail-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "helper.ts");
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "task",
+    entryFile,
+    verificationCommand: `${process.execPath} -e "console.error('focused-fail'); process.exit(1)" "{filePath}"`
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-verify-fail"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.ts.",
+      traceId: "trace-remediation-verify-fail-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  await decideApproval(session.id, remediationApproval.id, "approve");
+
+  await applyRemediationFile(session.id, { filePath: helperFile });
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.remediation?.unresolvedFiles.includes(helperFile), true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "fail");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, false);
+});
+
+test("file-scoped remediation verification can remain partial without widening scope", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-remediation-verify-partial-"));
+  const entryFile = path.join(repoPath, "entry.ts");
+  const helperFile = path.join(repoPath, "components", "helper.tsx");
+  await fs.mkdir(path.dirname(helperFile), { recursive: true });
+  await fs.writeFile(entryFile, "const x = 1;\n", "utf8");
+  await fs.writeFile(helperFile, "export const helper = 1;\n", "utf8");
+
+  const session = createOrContinueSession({
+    repoPath,
+    task: "ui task",
+    entryFile,
+    verificationCommand: `${process.execPath} -e "console.log('focused-pass')" "{filePath}"`,
+    browserVerification: {
+      url: "http://localhost:3000"
+    }
+  });
+
+  recordPlanResult(session.id, {
+    classification,
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
+    plan,
+    patchPreview: multiPatch([
+      {
+        filePath: entryFile,
+        beforeSnippet: "const x = 1;\n",
+        afterSnippet: "const x = 2;\n",
+        rationale: "Update entry value.",
+        confidence: 0.8
+      },
+      {
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 1;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Keep helper in sync.",
+        confidence: 0.8
+      }
+    ]),
+    executionTrace: executionTrace(entryFile, "trace-remediation-verify-partial"),
+    contextTrace: contextTrace(entryFile),
+    toolGovernorAudit: []
+  });
+
+  await fs.writeFile(helperFile, "export const helper = 9;\n", "utf8");
+  await decideApproval(session.id, listPendingApprovals(session.id)[0]!.id, "approve");
+  await resumeSession(session.id);
+  recordRePreviewResult(session.id, {
+    rePreviewResult: {
+      targetFilePaths: [helperFile],
+      patchPreview: multiPatch([{
+        filePath: helperFile,
+        beforeSnippet: "export const helper = 9;\n",
+        afterSnippet: "export const helper = 2;\n",
+        rationale: "Retry helper only.",
+        confidence: 0.82
+      }], "Prepared 1 focused file patch."),
+      summary: "Focused re-preview generated for helper.tsx.",
+      traceId: "trace-remediation-verify-partial-focused",
+      source: "patch-repreview-v1"
+    }
+  });
+  const remediationApproval = requestRemediationApproval(session.id, { filePath: helperFile }).approval;
+  await decideApproval(session.id, remediationApproval.id, "approve");
+
+  const originalEvaluate = session.governor.evaluateAction.bind(session.governor);
+  session.governor.evaluateAction = ((decisionInput: Parameters<typeof originalEvaluate>[0]) => {
+    if (decisionInput.action === "inspect_page") {
+      return {
+        traceId: decisionInput.traceId,
+        action: decisionInput.action,
+        risk: "moderate",
+        result: "requires-approval",
+        reason: "Focused browser verification held back in test."
+      };
+    }
+    return originalEvaluate(decisionInput);
+  }) as typeof session.governor.evaluateAction;
+
+  try {
+    await applyRemediationFile(session.id, { filePath: helperFile });
+  } finally {
+    session.governor.evaluateAction = originalEvaluate;
+  }
+
+  const latest = getLatestSessionResultSnapshot(session.id)?.latestResult;
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.status, "partial");
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.verification?.modesUsed.includes("terminal"), true);
+  assert.equal(latest?.remediation?.remediationFiles[0]?.followUp.resolved, false);
+  const remediationAttempts = getSessionAttempts(session.id).filter((attempt) => attempt.remediationVerificationSummary?.includes("partially completed"));
+  assert.equal(remediationAttempts.length, 1);
 });
 
 test("applyRemediationFile refuses safely when the focused anchor drifts again", async () => {

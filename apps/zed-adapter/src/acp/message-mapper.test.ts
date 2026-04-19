@@ -324,6 +324,21 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
       },
       secondApplyAllowed: true,
       applyOutcome: null,
+      verification: {
+        filePath: "/repo/b.ts",
+        modesUsed: ["terminal"] as Array<"terminal" | "browser">,
+        attempted: true,
+        status: "pass" as const,
+        summary: "Focused re-verification passed for b.ts.",
+        evidenceSummary: "Verification passed.",
+        resolved: true,
+        terminalCommand: "pnpm test -- /repo/b.ts",
+        terminalTraceId: "trace-remediation-verify",
+        browserUrl: null,
+        browserTraceId: null,
+        source: "patch-remediation-verification-v1" as const
+      },
+      resolved: true,
       rationale: "This file has an approved focused patch and can be applied without reopening the original patch set."
     }
   };
@@ -504,6 +519,8 @@ test("mapResumeResponseToZed maps multi-file apply results", () => {
   assert.equal(mapped.rePreviewResult?.targetFilePaths[0], "/repo/b.ts");
   assert.equal(mapped.remediationFiles?.[0]?.followUp.approval.status, "approved");
   assert.equal(mapped.remediationFiles?.[0]?.followUp.secondApplyAllowed, true);
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.verification?.status, "pass");
+  assert.equal(mapped.remediationFiles?.[0]?.followUp.resolved, true);
   assert.equal(mapped.latest?.patchPreview?.filePatches?.length, 2);
   assert.equal(mapped.latest?.patchApplyResult?.conflicts[0]?.kind, "missing_anchor");
   assert.equal(mapped.latest?.rePreviewResult?.patchPreview.filePatches?.length, 1);
