@@ -130,6 +130,8 @@ The adapter defaults to `http://localhost:8787`.
 Packaging metadata for near-real external-agent launch is included at:
 
 - `apps/zed-adapter/packaging/zed-external-agent.json`
+- `apps/zed-adapter/packaging/zed-extension/extension.toml`
+- `apps/zed-adapter/packaging/zed-settings-agent-servers.jsonc`
 
 This defines:
 
@@ -137,6 +139,14 @@ This defines:
 - launch command/args (`pnpm --filter @local-cursor/zed-adapter start`)
 - expected env (`AGENT_SERVER_URL`)
 - platform/runtime assumptions
+- extension-level agent server registration template (`agent_servers.local-cursor` with target blocks)
+- direct local settings-based install path for immediate testing
+
+### Extension Path Notes
+
+- `extension.toml` follows Zed Agent Server extension target format (`{os}-{arch}` target keys, `archive`, `cmd`, `args`).
+- Archive URLs are release placeholders and must be replaced with real published archives for production distribution.
+- Local developer install path is currently most practical via `agent_servers` settings snippet.
 
 ## Local Message Smoke Test
 
@@ -159,6 +169,21 @@ Run stdio validation helper:
 pnpm --filter @local-cursor/zed-adapter validate:stdio
 ```
 
+Run near-live host validation flow (real adapter subprocess + stubbed agent-server):
+
+```bash
+pnpm --filter @local-cursor/zed-adapter validate:host-flow
+```
+
+This validates:
+
+- initialize handshake
+- start_task over stdio boundary
+- pending approvals listing
+- approve decision
+- resume session result
+- structured envelope output throughout
+
 Optional near-real task flow (requires agent-server + model config):
 
 ```bash
@@ -171,3 +196,4 @@ VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @local-cu
 - No custom plugin ecosystem.
 - No persistence in the adapter.
 - Agent server remains the source of truth for sessions, approvals, and traces.
+- Real Zed host framing beyond current ACP-like assumptions still requires final in-editor validation.

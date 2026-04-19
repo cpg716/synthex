@@ -1,0 +1,16 @@
+{
+  // Add this to Zed settings.json under "agent_servers" for direct local launch.
+  "agent_servers": {
+    "local-cursor": {
+      "command": "pnpm",
+      "args": [
+        "--filter",
+        "@local-cursor/zed-adapter",
+        "start"
+      ],
+      "env": {
+        "AGENT_SERVER_URL": "http://localhost:8787"
+      }
+    }
+  }
+}

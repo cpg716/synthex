@@ -1,0 +1,34 @@
+id = "local-cursor-zed-agent"
+name = "Local Cursor Zed Agent"
+version = "0.0.1"
+schema_version = 1
+description = "Local Cursor ACP external agent bridge for Zed."
+authors = ["Local Cursor Contributors"]
+repository = "https://github.com/example/local-cursor"
+
+[agent_servers.local-cursor]
+name = "Local Cursor Adapter"
+icon = "icon/agent.svg"
+
+[agent_servers.local-cursor.env]
+AGENT_SERVER_URL = "http://localhost:8787"
+
+[agent_servers.local-cursor.targets.darwin-aarch64]
+archive = "https://github.com/example/local-cursor/releases/download/v0.0.1/local-cursor-zed-adapter-darwin-aarch64.tar.gz"
+cmd = "pnpm"
+args = ["--filter", "@local-cursor/zed-adapter", "start"]
+
+[agent_servers.local-cursor.targets.darwin-x86_64]
+archive = "https://github.com/example/local-cursor/releases/download/v0.0.1/local-cursor-zed-adapter-darwin-x86_64.tar.gz"
+cmd = "pnpm"
+args = ["--filter", "@local-cursor/zed-adapter", "start"]
+
+[agent_servers.local-cursor.targets.linux-x86_64]
+archive = "https://github.com/example/local-cursor/releases/download/v0.0.1/local-cursor-zed-adapter-linux-x86_64.tar.gz"
+cmd = "pnpm"
+args = ["--filter", "@local-cursor/zed-adapter", "start"]
+
+[agent_servers.local-cursor.targets.windows-x86_64]
+archive = "https://github.com/example/local-cursor/releases/download/v0.0.1/local-cursor-zed-adapter-windows-x86_64.zip"
+cmd = "pnpm.cmd"
+args = ["--filter", "@local-cursor/zed-adapter", "start"]

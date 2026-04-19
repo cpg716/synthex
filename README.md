@@ -73,6 +73,18 @@ ACP host compatibility assumptions (current milestone):
 - protocol marker: `acp-stdio-v1`
 - startup + initialize handshake supported
 
+Installable/host-validation assets:
+
+- `apps/zed-adapter/packaging/zed-extension/extension.toml`
+- `apps/zed-adapter/packaging/zed-settings-agent-servers.jsonc`
+- `apps/zed-adapter/packaging/zed-external-agent.json`
+
+Near-live host flow validation:
+
+```bash
+pnpm --filter @local-cursor/zed-adapter validate:host-flow
+```
+
 What remains before full editor-native UX:
 
 - direct wiring to real Zed ACP host framing/launch contract
