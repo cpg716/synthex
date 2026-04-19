@@ -1,7 +1,13 @@
-import type { TaskPlan } from "@local-cursor/shared";
+import type {
+  ContextTrace,
+  ExecutionTrace,
+  TaskPlan,
+  ToolGovernorDecisionTrace
+} from "@local-cursor/shared";
 import { readFileTool, grepSearchTool } from "@local-cursor/tools";
 import { LightweightLanguageIntelligenceService } from "@local-cursor/language-intelligence";
 import { buildRepoInventory, RepoIntelligenceService } from "@local-cursor/repo-index";
+import { ToolGovernor } from "@local-cursor/tool-governor";
 
 const MAX_STEPS = 2;
 const MAX_GREP_RESULTS = 5;
@@ -10,15 +16,20 @@ const MAX_REPO_FILES = 800;
 const MAX_REPO_CANDIDATES = 6;
 
 export interface ExecutePlanInput {
+  traceId: string;
+  sessionId: string;
   task: string;
   repoPath: string;
   entryFile: string;
   entryFileContents: string;
   plan: TaskPlan;
+  governor: ToolGovernor;
 }
 
 export interface ExecutePlanOutput {
   steps: string[];
+  executionTrace: ExecutionTrace;
+  contextTrace: ContextTrace;
   repoIntelligenceContext: string;
   languageHintContext: string;
   grepContext: string;
@@ -74,76 +85,111 @@ function formatRepoCandidates(candidates: ReturnType<RepoIntelligenceService["fi
 
 export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanOutput> {
   const steps: string[] = [];
+  const toolDecisions: ToolGovernorDecisionTrace[] = [];
   const contextSources = [input.entryFile];
+  const query = deriveSingleQuery(input);
   let repoIntelligenceContext = "No repo-intelligence context.";
   let languageHintContext = "No language-intelligence hints.";
   let grepContext = "No grep_search results.";
   let additionalFileContext = "No additional file context.";
+  let grepUsed = false;
+  let grepQuery: string | null = null;
+  let extraFileRead: string | null = null;
+
+  const addDecision = (action: string): ToolGovernorDecisionTrace => {
+    const decision = input.governor.evaluateAction({
+      traceId: input.traceId,
+      sessionId: input.sessionId,
+      action
+    });
+    const trace: ToolGovernorDecisionTrace = {
+      traceId: decision.traceId,
+      action: decision.action,
+      risk: decision.risk,
+      result: decision.result,
+      reason: decision.reason
+    };
+    toolDecisions.push(trace);
+    return trace;
+  };
 
   console.info("[executor] loop start", {
     maxSteps: MAX_STEPS,
     entryFile: input.entryFile
   });
 
-  const inventory = await buildRepoInventory({
-    repoPath: input.repoPath,
-    maxFiles: MAX_REPO_FILES
-  });
-  const repoService = new RepoIntelligenceService(inventory);
-  const languageService = new LightweightLanguageIntelligenceService();
-  languageService.ingestDiagnostics(input.entryFile, []);
+  const repoDecision = addDecision("repo_intelligence_query");
+  let mergedCandidates: ReturnType<RepoIntelligenceService["findLikelyRelatedFiles"]> = [];
+  let relevanceHints: ReturnType<LightweightLanguageIntelligenceService["rankFileRelevance"]> = [];
 
-  const query = deriveSingleQuery(input);
-  const related = repoService.findLikelyRelatedFiles(input.entryFile, MAX_REPO_CANDIDATES);
-  const symbolCandidates = query
-    ? repoService.findFilesMentioningSymbol(query, MAX_REPO_CANDIDATES)
-    : [];
-  const mergedCandidates = Array.from(
-    new Map(
-      [...related, ...symbolCandidates]
-        .filter((file) => file.path !== input.entryFile)
-        .map((file) => [file.path, file])
-    ).values()
-  ).slice(0, MAX_REPO_CANDIDATES);
+  if (repoDecision.result === "auto-approved") {
+    const inventory = await buildRepoInventory({
+      repoPath: input.repoPath,
+      maxFiles: MAX_REPO_FILES
+    });
+    const repoService = new RepoIntelligenceService(inventory);
+    const languageService = new LightweightLanguageIntelligenceService();
+    const langDecision = addDecision("language_intelligence_query");
+    languageService.ingestDiagnostics(input.entryFile, []);
 
-  const relevanceHints = languageService.rankFileRelevance(inventory, input.entryFile, mergedCandidates);
-  repoIntelligenceContext = formatRepoCandidates(mergedCandidates);
-  languageHintContext = relevanceHints.length === 0
-    ? "No language-intelligence relevance hints."
-    : relevanceHints.map((hint) => `${hint.filePath} score=${hint.score} reasons=${hint.reasons.join(",")}`).join("\n");
+    const related = repoService.findLikelyRelatedFiles(input.entryFile, MAX_REPO_CANDIDATES);
+    const symbolCandidates = query
+      ? repoService.findFilesMentioningSymbol(query, MAX_REPO_CANDIDATES)
+      : [];
+    mergedCandidates = Array.from(
+      new Map(
+        [...related, ...symbolCandidates]
+          .filter((file) => file.path !== input.entryFile)
+          .map((file) => [file.path, file])
+      ).values()
+    ).slice(0, MAX_REPO_CANDIDATES);
 
-  console.info("[executor] repo-intelligence pass", {
-    inventoryFileCount: inventory.files.length,
-    candidateCount: mergedCandidates.length
-  });
-  console.info("[executor] language-intelligence hints used", {
-    hintCount: relevanceHints.length
-  });
+    if (langDecision.result === "auto-approved") {
+      relevanceHints = languageService.rankFileRelevance(inventory, input.entryFile, mergedCandidates);
+    }
+    repoIntelligenceContext = formatRepoCandidates(mergedCandidates);
+    languageHintContext = relevanceHints.length === 0
+      ? "No language-intelligence relevance hints."
+      : relevanceHints.map((hint) => `${hint.filePath} score=${hint.score} reasons=${hint.reasons.join(",")}`).join("\n");
+
+    console.info("[executor] repo-intelligence pass", {
+      inventoryFileCount: inventory.files.length,
+      candidateCount: mergedCandidates.length
+    });
+    console.info("[executor] language-intelligence hints used", {
+      hintCount: relevanceHints.length
+    });
+  }
 
   if (steps.length < MAX_STEPS && isRepoAwareTask(input.task) && isRepoQueryTask(input.task)) {
-    const query = deriveSingleQuery(input);
+    const grepDecision = addDecision("grep_search");
     if (query) {
-      const grepResult = await grepSearchTool({
-        query,
-        path: input.repoPath,
-        maxResults: MAX_GREP_RESULTS
-      });
-      steps.push("grep_search");
-      grepContext = grepResult.matches.length === 0
-        ? `Query: ${query}\n  No matches.`
-        : [
-            `Query: ${query}`,
-            ...grepResult.matches.map((match) => `  ${match.filePath}:${match.lineNumber}: ${match.lineText}`)
-          ].join("\n");
+      grepQuery = query;
+      if (grepDecision.result === "auto-approved") {
+        const grepResult = await grepSearchTool({
+          query,
+          path: input.repoPath,
+          maxResults: MAX_GREP_RESULTS
+        });
+        steps.push("grep_search");
+        grepUsed = true;
+        grepContext = grepResult.matches.length === 0
+          ? `Query: ${query}\n  No matches.`
+          : [
+              `Query: ${query}`,
+              ...grepResult.matches.map((match) => `  ${match.filePath}:${match.lineNumber}: ${match.lineText}`)
+            ].join("\n");
 
-      console.info("[executor] step grep_search", {
-        query,
-        matchCount: grepResult.matches.length
-      });
+        console.info("[executor] step grep_search", {
+          query,
+          matchCount: grepResult.matches.length
+        });
+      }
     }
   }
 
   if (steps.length < MAX_STEPS) {
+    const readDecision = addDecision("read_file");
     const hintedExtraPath = relevanceHints[0]?.filePath;
     const grepExtraPath = grepContext.includes("No matches.")
       ? undefined
@@ -153,12 +199,13 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
           .filter((line) => line.startsWith("/") && line.includes(":"))[0]
           ?.split(":")[0];
     const extraPath = hintedExtraPath ?? grepExtraPath;
-    if (extraPath && extraPath !== input.entryFile) {
+    if (readDecision.result === "auto-approved" && extraPath && extraPath !== input.entryFile) {
       try {
         const extraContents = await readFileTool(extraPath);
         additionalFileContext = `File: ${extraPath}\n${extraContents.slice(0, MAX_EXTRA_FILE_CHARS)}`;
         contextSources.push(extraPath);
         steps.push("read_file");
+        extraFileRead = extraPath;
         console.info("[executor] step read_file", { filePath: extraPath });
       } catch (error) {
         console.warn("[executor] read_file skipped", {
@@ -175,8 +222,30 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   }
 
   console.info("[executor] final context sources", { contextSources, steps });
+
+  const executionTrace: ExecutionTrace = {
+    traceId: input.traceId,
+    stepsAttempted: steps,
+    repoIntelligenceQuery: query,
+    grepUsed,
+    grepQuery,
+    extraFileRead,
+    selectedContextSources: contextSources,
+    toolDecisions
+  };
+
+  const contextTrace: ContextTrace = {
+    contextSources,
+    repoIntelligenceContext,
+    languageHintContext,
+    grepContext,
+    additionalFileContext
+  };
+
   return {
     steps,
+    executionTrace,
+    contextTrace,
     repoIntelligenceContext,
     languageHintContext,
     grepContext,

@@ -1,1 +1,15 @@
-export {};
+export type ToolRiskLevel = "safe" | "moderate" | "risky" | "destructive";
+
+const ACTION_RISK_MAP: Record<string, ToolRiskLevel> = {
+  read_file: "safe",
+  grep_search: "safe",
+  repo_intelligence_query: "moderate",
+  language_intelligence_query: "moderate",
+  patch_preview_generation: "moderate",
+  write_file: "risky",
+  apply_patch: "destructive"
+};
+
+export function classifyRisk(action: string): ToolRiskLevel {
+  return ACTION_RISK_MAP[action] ?? "moderate";
+}

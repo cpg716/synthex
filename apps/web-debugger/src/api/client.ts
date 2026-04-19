@@ -24,7 +24,46 @@ export interface PlanResponse {
     afterSnippet: string;
     rationale: string;
     confidence: number;
+    diffMetadata?: {
+      beforeLength: number;
+      afterLength: number;
+      beforeLines: number;
+      afterLines: number;
+      lineDelta: number;
+    };
   } | null;
+  executionTrace?: {
+    traceId: string;
+    stepsAttempted: string[];
+    repoIntelligenceQuery: string | null;
+    grepUsed: boolean;
+    grepQuery: string | null;
+    extraFileRead: string | null;
+    selectedContextSources: string[];
+    toolDecisions: Array<{
+      traceId: string;
+      action: string;
+      risk: "safe" | "moderate" | "risky" | "destructive";
+      result: "auto-approved" | "requires-approval" | "denied" | "cancelled";
+      reason: string;
+    }>;
+  } | null;
+  contextTrace?: {
+    contextSources: string[];
+    repoIntelligenceContext: string;
+    languageHintContext: string;
+    grepContext: string;
+    additionalFileContext: string;
+  } | null;
+  toolGovernorAudit?: Array<{
+    traceId: string;
+    sessionId: string;
+    action: string;
+    risk: "safe" | "moderate" | "risky" | "destructive";
+    result: "auto-approved" | "requires-approval" | "denied" | "cancelled";
+    reason: string;
+    createdAt: string;
+  }>;
 }
 
 export async function requestPlan(input: {

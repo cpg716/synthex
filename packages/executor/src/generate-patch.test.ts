@@ -50,6 +50,7 @@ for (const mode of ["pure", "fenced", "think", "noisy"] as const) {
     assert.equal(typeof parsed.patch?.afterSnippet, "string");
     assert.equal((parsed.patch?.beforeSnippet.length ?? 0) <= 4000, true);
     assert.equal((parsed.patch?.afterSnippet.length ?? 0) <= 4000, true);
+    assert.equal(typeof parsed.patch?.diffMetadata?.lineDelta, "number");
   });
 }
 
@@ -70,4 +71,5 @@ test("generatePatchPreview uses fallback on invalid response", async () => {
   assert.equal(patch.beforeSnippet, "const a = 1;\n");
   assert.equal(patch.afterSnippet, "const a = 1;\n");
   assert.equal(patch.confidence, 0.1);
+  assert.equal(patch.diffMetadata?.lineDelta, 0);
 });

@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createApp } from "../app.js";
+
+test("tasks plan response includes execution/context traces and governor audit", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-route-"));
+  const entryFile = path.join(tempDir, "entry.ts");
+  await fs.writeFile(entryFile, "export function createPlan() { return 1; }\n", "utf8");
+
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Plan summary",
+                  assumptions: ["a"],
+                  candidateFiles: [entryFile],
+                  steps: ["step"],
+                  risks: ["risk"],
+                  confidence: 0.7
+                })
+              }
+            }
+          ]
+        })
+      } as Response;
+    }
+
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                filePath: entryFile,
+                beforeSnippet: "before",
+                afterSnippet: "after",
+                rationale: "rationale",
+                confidence: 0.8
+              })
+            }
+          }
+        ]
+      })
+    } as Response;
+  }) as typeof fetch;
+
+  const app = await createApp();
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/tasks/plan",
+      payload: {
+        repoPath: tempDir,
+        task: "Find related files for `createPlan`",
+        entryFile
+      }
+    });
+
+    assert.equal(response.statusCode, 200);
+    const body = response.json() as Record<string, unknown>;
+    assert.ok(body.executionTrace);
+    assert.ok(body.contextTrace);
+    assert.ok(Array.isArray(body.toolGovernorAudit));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});

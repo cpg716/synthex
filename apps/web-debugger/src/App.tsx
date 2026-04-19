@@ -54,6 +54,21 @@ export default function App() {
             <h2>Patch Preview</h2>
             <pre>{JSON.stringify(result.patchPreview, null, 2)}</pre>
           </section>
+
+          <section>
+            <h2>Execution Trace</h2>
+            <pre>{JSON.stringify(result.executionTrace, null, 2)}</pre>
+          </section>
+
+          <section>
+            <h2>Context Trace</h2>
+            <pre>{JSON.stringify(result.contextTrace, null, 2)}</pre>
+          </section>
+
+          <section>
+            <h2>Tool Governor Audit</h2>
+            <pre>{JSON.stringify(result.toolGovernorAudit, null, 2)}</pre>
+          </section>
         </div>
       )}
     </div>

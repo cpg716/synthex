@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo lint pending",
-    "test": "echo test pending",
+    "test": "tsx --test src/**/*.test.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
     "@local-cursor/lmstudio": "workspace:*",
     "@local-cursor/memory": "workspace:*",
     "@local-cursor/control-model": "workspace:*",
-    "@local-cursor/language-intelligence": "workspace:*"
+    "@local-cursor/language-intelligence": "workspace:*",
+    "@local-cursor/tool-governor": "workspace:*"
   }
 }

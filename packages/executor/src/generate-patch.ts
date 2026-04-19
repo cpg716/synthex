@@ -46,11 +46,23 @@ function normalizeSnippet(value: unknown): string {
 }
 
 function normalizePatchPreview(patch: PatchPreview): PatchPreview {
+  const beforeSnippet = normalizeSnippet(patch.beforeSnippet);
+  const afterSnippet = normalizeSnippet(patch.afterSnippet);
+  const beforeLines = beforeSnippet ? beforeSnippet.split("\n").length : 0;
+  const afterLines = afterSnippet ? afterSnippet.split("\n").length : 0;
+
   return {
     ...patch,
-    beforeSnippet: normalizeSnippet(patch.beforeSnippet),
-    afterSnippet: normalizeSnippet(patch.afterSnippet),
-    confidence: clampConfidence(patch.confidence)
+    beforeSnippet,
+    afterSnippet,
+    confidence: clampConfidence(patch.confidence),
+    diffMetadata: {
+      beforeLength: beforeSnippet.length,
+      afterLength: afterSnippet.length,
+      beforeLines,
+      afterLines,
+      lineDelta: afterLines - beforeLines
+    }
   };
 }
 
