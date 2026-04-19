@@ -29,6 +29,16 @@ The adapter now includes a real ACP runtime transport layer:
    - `get_latest_session_result`
 5. Runtime returns mapped response payload and caches latest per-session result.
 
+## Concrete ACP I/O Boundary (Current Milestone)
+
+The adapter now exposes a real process boundary for local ACP-style integration:
+
+- **Input channel:** `stdin` line-delimited JSON messages (one request per line)
+- **Output channel:** `stdout` line-delimited JSON envelopes
+- **Envelope kinds:** `startup`, `event`, `response`, `transport_error`
+
+This is implemented by `AcpIoBoundary`, which wraps `AcpTransport` and emits runtime events + final responses over the same concrete output channel.
+
 ## Message + Update Pattern
 
 Runtime request shape is typed and request-id based.
@@ -44,6 +54,13 @@ Runtime can emit lightweight update events through callback hooks:
 
 This is an incremental update abstraction that is compatible with future true streaming.
 
+Over stdio, event and response lifecycle is:
+
+1. input request line arrives on `stdin`
+2. boundary emits zero or more `event` envelopes
+3. boundary emits one `response` envelope
+4. boundary may emit `transport_error` for processing failures
+
 ## Error Handling
 
 Adapter runtime returns structured editor-friendly errors for:
@@ -53,6 +70,12 @@ Adapter runtime returns structured editor-friendly errors for:
 - bridge/agent-server failures
 - malformed bridge response
 - malformed ACP message payloads
+
+Boundary-specific errors include:
+
+- malformed JSON on input line
+- unknown request type
+- transport processing failure (unexpected exceptions in message handling)
 
 ## Context Handoff
 
@@ -73,10 +96,10 @@ Context is appended to task text in a compact `Editor Context:` block.
 pnpm --filter @local-cursor/agent-server dev
 ```
 
-2. Start the Zed adapter:
+2. Start the Zed adapter process boundary:
 
 ```bash
-pnpm --filter @local-cursor/zed-adapter dev
+pnpm --filter @local-cursor/zed-adapter start
 ```
 
 3. Optional environment override:
@@ -86,6 +109,21 @@ export AGENT_SERVER_URL=http://localhost:8787
 ```
 
 The adapter defaults to `http://localhost:8787`.
+
+## Local Message Smoke Test
+
+Send a request line to the adapter:
+
+```bash
+echo '{"requestId":"r1","type":"get_latest_session_result","payload":{"repoPath":"/tmp/repo"}}' | pnpm --filter @local-cursor/zed-adapter start
+```
+
+Run adapter tests:
+
+```bash
+pnpm --filter @local-cursor/zed-adapter test
+pnpm --filter @local-cursor/zed-adapter typecheck
+```
 
 ## Current Boundaries
 

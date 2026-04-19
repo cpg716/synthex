@@ -7,6 +7,14 @@ export interface AcpTransportOptions {
 
 export class AcpTransport {
   private readonly runtime: AcpRuntime;
+  private static readonly VALID_REQUEST_TYPES = new Set([
+    "start_task",
+    "continue_task",
+    "list_approvals",
+    "decide_approval",
+    "resume_session",
+    "get_latest_session_result"
+  ]);
 
   constructor(options: AcpTransportOptions = {}) {
     this.runtime = options.runtime ?? new AcpRuntime();
@@ -62,6 +70,9 @@ export class AcpTransport {
     const candidate = parsed as Record<string, unknown>;
     if (typeof candidate.requestId !== "string" || typeof candidate.type !== "string") {
       throw new Error("Malformed ACP message fields.");
+    }
+    if (!AcpTransport.VALID_REQUEST_TYPES.has(candidate.type)) {
+      throw new Error(`Unknown ACP request type: ${candidate.type}`);
     }
 
     return candidate as unknown as ZedRuntimeRequest;

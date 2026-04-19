@@ -280,3 +280,31 @@ export type ZedRuntimeEvent =
       requestId: string;
       error: ZedRuntimeError;
     };
+
+export type AcpIoOutboundMessage =
+  | {
+      kind: "startup";
+      adapter: string;
+      version: string;
+      timestamp: string;
+      detail: string;
+    }
+  | {
+      kind: "event";
+      event: ZedRuntimeEvent;
+      timestamp: string;
+    }
+  | {
+      kind: "response";
+      response: ZedRuntimeResponse;
+      timestamp: string;
+    }
+  | {
+      kind: "transport_error";
+      error: {
+        code: "TRANSPORT_PARSE_FAILURE" | "TRANSPORT_PROCESSING_FAILURE";
+        message: string;
+        inputSnippet?: string;
+      };
+      timestamp: string;
+    };
