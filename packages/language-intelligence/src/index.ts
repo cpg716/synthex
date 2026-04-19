@@ -3,6 +3,7 @@ export * from "./lsp-manager.js";
 export * from "./diagnostics-service.js";
 export * from "./symbols-service.js";
 export * from "./references-service.js";
+export * from "./lightweight-service.js";
 export * from "./providers/typescript-provider.js";
 export * from "./providers/python-provider.js";
 export * from "./providers/rust-provider.js";

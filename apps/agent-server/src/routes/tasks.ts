@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createPlan } from "@local-cursor/planner";
+import { executePlan, generatePatchPreview } from "@local-cursor/executor";
 import { readFileTool } from "@local-cursor/tools";
 import { LMStudioClient } from "@local-cursor/lmstudio";
 import { classifyTask, buildPromptShape } from "@local-cursor/control-model";
@@ -33,16 +34,32 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       client
     });
 
-    const fakePatch = parsed.entryFile
-      ? {
-          filePath: parsed.entryFile,
-          beforeSnippet: fileContents?.slice(0, 300) ?? "",
-          afterSnippet: "// patch preview placeholder",
-          rationale: "Initial placeholder patch preview.",
-          confidence: 0.3
-        }
+    const entryFile = parsed.entryFile;
+    const patchPreview = entryFile && fileContents
+      ? await (async () => {
+          const execution = await executePlan({
+            task: promptShape.rewrittenTask,
+            repoPath: parsed.repoPath,
+            entryFile,
+            entryFileContents: fileContents,
+            plan
+          });
+
+          return generatePatchPreview({
+            task: promptShape.rewrittenTask,
+            entryFile,
+            fileContents,
+            plan,
+            repoIntelligenceContext: execution.repoIntelligenceContext,
+            languageHintContext: execution.languageHintContext,
+            grepContext: execution.grepContext,
+            additionalFileContext: execution.additionalFileContext,
+            contextSources: execution.contextSources,
+            client
+          });
+        })()
       : null;
 
-    return reply.send({ classification, promptShape, plan, patchPreview: fakePatch });
+    return reply.send({ classification, promptShape, plan, patchPreview });
   });
 }
