@@ -62,6 +62,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
       sessionId: session.id,
       status: session.status,
       workflowProfile: session.latestResult?.workflowProfile ?? null,
+      controlModel: session.latestResult?.controlModel ?? null,
       unifiedVerification: session.latestResult?.unifiedVerification ?? null,
       latestResult: session.latestResult,
       pendingApprovals: listPendingApprovals(session.id),
@@ -168,6 +169,7 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
         browserVerificationResult: resumed.browserVerificationResult,
         unifiedVerification: resumed.unifiedVerification,
         workflowProfile: resumed.session.latestResult?.workflowProfile ?? null,
+        controlModel: resumed.session.latestResult?.controlModel ?? null,
         pendingApprovals: listPendingApprovals(resumed.session.id),
         latestResult: resumed.session.latestResult,
         recentHistory: resumed.session.latestResult?.recentHistory ?? {

@@ -1,9 +1,13 @@
 import type {
+  ControlModelAutonomyHints,
+  ControlModelDecisionTrace,
+  ContextPruneResult,
   ContextTrace,
   ExecutionTrace,
   TaskPlan,
   ToolGovernorDecisionTrace
 } from "@synthex/shared";
+import { pruneContext } from "@synthex/control-model";
 import { readFileTool, grepSearchTool } from "@synthex/tools";
 import { LightweightLanguageIntelligenceService } from "@synthex/language-intelligence";
 import { buildRepoInventory, RepoIntelligenceService } from "@synthex/repo-index";
@@ -28,6 +32,11 @@ export interface ExecutePlanInput {
     maxSteps?: 1 | 2;
     allowGrep?: boolean;
     allowExtraFileRead?: boolean;
+  };
+  controlModel?: {
+    workflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+    autonomyHints: ControlModelAutonomyHints;
+    initialDecisions?: ControlModelDecisionTrace[];
   };
 }
 
@@ -103,6 +112,10 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   let grepUsed = false;
   let grepQuery: string | null = null;
   let extraFileRead: string | null = null;
+  let contextPruning: ContextPruneResult | null = null;
+  const controlModelDecisions: ControlModelDecisionTrace[] = [
+    ...(input.controlModel?.initialDecisions ?? [])
+  ];
 
   const addDecision = (action: string): ToolGovernorDecisionTrace => {
     const decision = input.governor.evaluateAction({
@@ -172,10 +185,11 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
   }
 
   if (allowGrep && steps.length < maxSteps && isRepoAwareTask(input.task) && isRepoQueryTask(input.task)) {
+    const shouldPreferGrep = input.controlModel?.autonomyHints.preferGrep ?? true;
     const grepDecision = addDecision("grep_search");
     if (query) {
       grepQuery = query;
-      if (grepDecision.result === "auto-approved") {
+      if (grepDecision.result === "auto-approved" && shouldPreferGrep) {
         const grepResult = await grepSearchTool({
           query,
           path: input.repoPath,
@@ -198,22 +212,67 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     }
   }
 
-  if (allowExtraFileRead && steps.length < maxSteps) {
-    const readDecision = addDecision("read_file");
-    const hintedExtraPath = relevanceHints[0]?.filePath;
-    const grepExtraPath = grepContext.includes("No matches.")
-      ? undefined
+  const summaryCandidates: Array<{ text: string; source: "repo" | "language" | "grep" | "file"; priority?: number }> = [
+    ...repoIntelligenceContext.split("\n")
+      .filter((line) => line.trim() && !line.includes("No repo-intelligence"))
+      .map((line, index) => ({ text: line, source: "repo" as const, priority: Math.max(1, 6 - index) })),
+    ...languageHintContext.split("\n")
+      .filter((line) => line.trim() && !line.includes("No language-intelligence"))
+      .map((line, index) => ({ text: line, source: "language" as const, priority: Math.max(1, 4 - index) })),
+    ...grepContext.split("\n")
+      .filter((line) => line.trim() && !line.includes("No grep_search"))
+      .map((line, index) => ({ text: line, source: "grep" as const, priority: Math.max(1, 5 - index) })),
+    {
+      text: `Entry file: ${input.entryFile}`,
+      source: "file" as const,
+      priority: 10
+    }
+  ];
+
+  const fileCandidates = [
+    { path: input.entryFile, source: "entry" as const, score: 10 },
+    ...mergedCandidates.map((file, index) => ({ path: file.path, source: "repo" as const, score: Math.max(1, 5 - index) })),
+    ...relevanceHints.map((hint, index) => ({ path: hint.filePath, source: "language" as const, score: hint.score + Math.max(0, 3 - index) })),
+    ...(grepContext.includes("No matches.")
+      ? []
       : grepContext
           .split("\n")
           .map((line) => line.trim())
-          .filter((line) => line.startsWith("/") && line.includes(":"))[0]
-          ?.split(":")[0];
-    const extraPath = hintedExtraPath ?? grepExtraPath;
+          .filter((line) => line.startsWith("/") && line.includes(":"))
+          .map((line, index) => ({ path: line.split(":")[0]!, source: "grep" as const, score: Math.max(1, 4 - index) })))
+  ];
+
+  contextPruning = pruneContext({
+    workflow: input.controlModel?.workflow ?? "investigation",
+    fileCandidates,
+    summaryCandidates,
+    preferRepoIntelligence: input.controlModel?.autonomyHints.preferRepoIntelligence,
+    preferGrep: input.controlModel?.autonomyHints.preferGrep
+  });
+  controlModelDecisions.push({
+    stage: "context_pruning",
+    selectedWorkflow: input.controlModel?.workflow,
+    summary: contextPruning.summary,
+    rationale: [contextPruning.rationale]
+  });
+  repoIntelligenceContext = contextPruning.selectedSummaries.filter((line) => repoIntelligenceContext.includes(line)).join("\n")
+    || repoIntelligenceContext;
+  languageHintContext = contextPruning.selectedSummaries.filter((line) => languageHintContext.includes(line)).join("\n")
+    || languageHintContext;
+  grepContext = contextPruning.selectedSummaries.filter((line) => grepContext.includes(line)).join("\n")
+    || grepContext;
+
+  if (allowExtraFileRead && steps.length < maxSteps) {
+    const readDecision = addDecision("read_file");
+    const hintedExtraPath = contextPruning.selectedFiles.find((filePath) => filePath !== input.entryFile);
+    const extraPath = hintedExtraPath;
     if (readDecision.result === "auto-approved" && extraPath && extraPath !== input.entryFile) {
       try {
         const extraContents = await readFileTool(extraPath);
         additionalFileContext = `File: ${extraPath}\n${extraContents.slice(0, MAX_EXTRA_FILE_CHARS)}`;
-        contextSources.push(extraPath);
+        if (!contextSources.includes(extraPath)) {
+          contextSources.push(extraPath);
+        }
         steps.push("read_file");
         extraFileRead = extraPath;
         console.info("[executor] step read_file", { filePath: extraPath });
@@ -241,7 +300,8 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     grepQuery,
     extraFileRead,
     selectedContextSources: contextSources,
-    toolDecisions
+    toolDecisions,
+    controlModelDecisions
   };
 
   const contextTrace: ContextTrace = {
@@ -249,7 +309,8 @@ export async function executePlan(input: ExecutePlanInput): Promise<ExecutePlanO
     repoIntelligenceContext,
     languageHintContext,
     grepContext,
-    additionalFileContext
+    additionalFileContext,
+    contextPruning
   };
 
   return {

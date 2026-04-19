@@ -75,6 +75,10 @@ test("tasks plan response includes execution/context traces and governor audit",
     assert.ok(Array.isArray(body.toolGovernorAudit));
     assert.ok(body.workflowProfile);
     assert.ok(body.unifiedVerification);
+    assert.ok(body.controlModel);
+    assert.equal((body.controlModel as any).autonomyHints.summary.length > 0, true);
+    assert.equal(Array.isArray((body.executionTrace as any).controlModelDecisions), true);
+    assert.ok((body.contextTrace as any).contextPruning);
     assert.equal((body.unifiedVerification as { overallStatus?: string }).overallStatus === "not_run", true);
   } finally {
     globalThis.fetch = originalFetch;
@@ -152,6 +156,7 @@ test("tasks plan respects workflow profile override and preview-first investigat
     assert.equal(body.workflowProfile?.applyMode, "preview_only");
     assert.equal(body.pendingApproval, null);
     assert.equal(body.unifiedVerification?.overallStatus, "not_run");
+    assert.equal(body.controlModel?.retryStrategy?.strategy, "stop");
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

@@ -4,8 +4,13 @@ import { createPlan } from "@synthex/planner";
 import { executePlan, generatePatchPreview } from "@synthex/executor";
 import { readFileTool } from "@synthex/tools";
 import { LMStudioClient } from "@synthex/lmstudio";
-import { classifyTask, buildPromptShape } from "@synthex/control-model";
-import type { WorkflowKind } from "@synthex/shared";
+import {
+  buildAutonomyHints,
+  buildPromptShape,
+  chooseRetryStrategy,
+  classifyTask
+} from "@synthex/control-model";
+import type { ControlModelDecisionSummary, WorkflowKind } from "@synthex/shared";
 import {
   createOrContinueSession,
   recordPlanResult
@@ -48,7 +53,12 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
     });
 
     const fileContents = parsed.entryFile ? await readFileTool(parsed.entryFile) : undefined;
-    const classification = classifyTask(parsed.task);
+    const classification = classifyTask({
+      task: parsed.task,
+      entryFile: parsed.entryFile,
+      hasBrowserVerification: Boolean(parsed.browserVerification?.url),
+      hasVerificationCommand: Boolean(parsed.verificationCommand?.trim())
+    });
     const effectiveClassification = {
       ...classification,
       workflow: (parsed.workflowProfile ?? classification.workflow) as WorkflowKind,
@@ -66,7 +76,19 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       verificationCommand: parsed.verificationCommand,
       browserVerification: parsed.browserVerification
     });
-    const promptShape = buildPromptShape(parsed.task);
+    const autonomyHints = buildAutonomyHints({
+      task: parsed.task,
+      workflow: workflowProfile.name,
+      hasVerificationCommand: Boolean(parsed.verificationCommand?.trim()),
+      hasBrowserVerification: Boolean(parsed.browserVerification?.url)
+    });
+    const promptShape = buildPromptShape({
+      task: parsed.task,
+      workflow: workflowProfile.name,
+      entryFile: parsed.entryFile,
+      preferRepoIntelligence: autonomyHints.preferRepoIntelligence,
+      preferGrep: autonomyHints.preferGrep
+    });
 
     const plan = await createPlan({
       task: promptShape.rewrittenTask,
@@ -88,7 +110,31 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             entryFileContents: fileContents,
             plan,
             governor: session.governor,
-            limits: workflowProfile.executionBudget
+            limits: workflowProfile.executionBudget,
+            controlModel: {
+              workflow: workflowProfile.name,
+              autonomyHints,
+              initialDecisions: [
+                {
+                  stage: "task_classification",
+                  selectedWorkflow: effectiveClassification.workflow,
+                  summary: effectiveClassification.rationale,
+                  rationale: [effectiveClassification.rationale]
+                },
+                {
+                  stage: "prompt_shape",
+                  selectedWorkflow: workflowProfile.name,
+                  summary: `Prompt shaped with ${promptShape.suggestedTools.join(", ")}.`,
+                  rationale: promptShape.constraints
+                },
+                {
+                  stage: "workflow_autonomy",
+                  selectedWorkflow: workflowProfile.name,
+                  summary: autonomyHints.summary,
+                  rationale: autonomyHints.rationale
+                }
+              ]
+            }
           });
           const patchDecision = session.governor.evaluateAction({
             traceId,
@@ -116,8 +162,25 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             client
           });
 
+          const retryStrategy = chooseRetryStrategy({
+            workflow: workflowProfile.name,
+            reasonKind: workflowProfile.applyMode === "preview_only"
+              ? "preview_only_stop"
+              : patchPreview ? "completed" : "weak_patch_proposal",
+            autonomyHints
+          });
+          const controlModel: ControlModelDecisionSummary = {
+            selectedWorkflow: workflowProfile.name,
+            classification: effectiveClassification,
+            promptShape,
+            contextPruning: execution.contextTrace.contextPruning,
+            autonomyHints,
+            retryStrategy
+          };
+
           const persisted = recordPlanResult(session.id, {
             classification: effectiveClassification,
+            controlModel,
             workflowProfileOverride: parsed.workflowProfile,
             promptShape,
             plan,
@@ -146,34 +209,50 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
             workflowProfile: persisted.session.latestResult?.workflowProfile ?? workflowProfile,
             verificationPolicy,
             classification: effectiveClassification,
+            controlModel: persisted.session.latestResult?.controlModel ?? controlModel,
             recentHistory: persisted.session.latestResult?.recentHistory ?? {
               timeline: [],
               attempts: []
             }
           };
         })()
-      : {
-          patchPreview: null,
-          verificationResult: null,
-          browserVerificationResult: null,
-          unifiedVerification: buildUnifiedVerificationResult({
-            policyDecision: verificationPolicy,
-            terminalVerification: null,
-            browserVerification: null
-          }),
-          executionTrace: null,
-          contextTrace: null,
-          toolGovernorAudit: session.governor.getAuditRecords(),
-          pendingApproval: null,
-          sessionStatus: session.status,
-          workflowProfile,
-          verificationPolicy,
-          classification: effectiveClassification,
-          recentHistory: {
-            timeline: [],
-            attempts: []
-          }
-        };
+      : (() => {
+          const controlModel: ControlModelDecisionSummary = {
+            selectedWorkflow: workflowProfile.name,
+            classification: effectiveClassification,
+            promptShape,
+            contextPruning: null,
+            autonomyHints,
+            retryStrategy: chooseRetryStrategy({
+              workflow: workflowProfile.name,
+              reasonKind: "insufficient_context",
+              autonomyHints
+            })
+          };
+          return {
+            patchPreview: null,
+            verificationResult: null,
+            browserVerificationResult: null,
+            unifiedVerification: buildUnifiedVerificationResult({
+              policyDecision: verificationPolicy,
+              terminalVerification: null,
+              browserVerification: null
+            }),
+            executionTrace: null,
+            contextTrace: null,
+            toolGovernorAudit: session.governor.getAuditRecords(),
+            pendingApproval: null,
+            sessionStatus: session.status,
+            workflowProfile,
+            verificationPolicy,
+            classification: effectiveClassification,
+            controlModel,
+            recentHistory: {
+              timeline: [],
+              attempts: []
+            }
+          };
+        })();
 
     return reply.send({
       sessionId: session.id,
@@ -182,6 +261,7 @@ export async function registerTaskRoutes(app: FastifyInstance): Promise<void> {
       workflowProfile: patchPreview.workflowProfile,
       verificationPolicy: patchPreview.verificationPolicy,
       promptShape,
+      controlModel: patchPreview.controlModel,
       plan,
       patchPreview: patchPreview.patchPreview,
       verificationResult: patchPreview.verificationResult,

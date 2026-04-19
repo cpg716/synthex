@@ -13,8 +13,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@synthex/control-model": "workspace:*",
     "@synthex/language-intelligence": "workspace:*",
     "@synthex/repo-index": "workspace:*",
+    "@synthex/shared": "workspace:*",
     "@synthex/tool-governor": "workspace:*",
     "@synthex/tools": "workspace:*"
   }

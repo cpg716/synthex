@@ -41,8 +41,43 @@ const planResponse: AgentPlanResponse = {
     sourceReferences: ["workflow:bugfix"],
     source: "verification-policy-v1"
   },
-  classification: {},
-  promptShape: {},
+  classification: {
+    workflow: "bugfix",
+    confidence: 0.8,
+    rationale: "test"
+  },
+  promptShape: {
+    rewrittenTask: "task",
+    constraints: ["Prefer minimal changes"],
+    likelyTargets: [],
+    suggestedTools: ["read_file"]
+  },
+  controlModel: {
+    selectedWorkflow: "bugfix",
+    classification: {
+      workflow: "bugfix",
+      confidence: 0.8,
+      rationale: "test"
+    },
+    promptShape: {
+      rewrittenTask: "task",
+      constraints: ["Prefer minimal changes"],
+      likelyTargets: [],
+      suggestedTools: ["read_file"]
+    },
+    contextPruning: null,
+    autonomyHints: {
+      previewPreference: "approval_gated",
+      preferRepoIntelligence: true,
+      preferGrep: true,
+      preferVerificationMode: "terminal_first",
+      retryBias: "tighten_context",
+      stopAfterPreview: false,
+      rationale: ["test"],
+      summary: "autonomy"
+    },
+    retryStrategy: null
+  },
   plan: {
     summary: "s",
     assumptions: [],
@@ -69,6 +104,7 @@ test("mapPlanResponseToZed maps plan+trace+audit fields", () => {
   assert.equal(mapped.sessionId, "sess-1");
   assert.equal(mapped.sessionStatus, "awaiting_approval");
   assert.equal(mapped.workflowProfile.name, "bugfix");
+  assert.equal(mapped.controlModel?.selectedWorkflow, "bugfix");
   assert.deepEqual(mapped.plan.steps, ["a"]);
   assert.deepEqual(mapped.recentHistory.timeline, []);
 });
@@ -80,6 +116,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
     applied: true,
     message: "ok",
     workflowProfile: planResponse.workflowProfile,
+    controlModel: planResponse.controlModel,
     unifiedVerification: planResponse.unifiedVerification,
     verificationResult: null,
     browserVerificationResult: null,
@@ -89,11 +126,12 @@ test("mapResumeResponseToZed maps latest result fields", () => {
       attempts: []
     },
     latestResult: {
-      classification: {},
+      classification: planResponse.classification,
       workflowProfile: planResponse.workflowProfile,
       verificationPolicy: planResponse.verificationPolicy,
       unifiedVerification: planResponse.unifiedVerification,
-      promptShape: {},
+      promptShape: planResponse.promptShape,
+      controlModel: planResponse.controlModel,
       plan: planResponse.plan,
       patchPreview: null,
       verificationResult: null,
@@ -111,6 +149,7 @@ test("mapResumeResponseToZed maps latest result fields", () => {
   const mapped = mapResumeResponseToZed(resumeResponse);
   assert.equal(mapped.applied, true);
   assert.equal(mapped.unifiedVerification.overallStatus, "not_run");
+  assert.equal(mapped.controlModel?.selectedWorkflow, "bugfix");
   assert.equal(mapped.latest?.plan.summary, "s");
   assert.deepEqual(mapped.recentHistory.attempts, []);
 });

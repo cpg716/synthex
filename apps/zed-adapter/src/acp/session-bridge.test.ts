@@ -52,8 +52,43 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
           sourceReferences: ["workflow:refactor"],
           source: "verification-policy-v1"
         },
-        classification: {},
-        promptShape: {},
+        classification: {
+          workflow: "refactor",
+          confidence: 0.8,
+          rationale: "test"
+        },
+        promptShape: {
+          rewrittenTask: "task",
+          constraints: ["Prefer minimal changes"],
+          likelyTargets: [],
+          suggestedTools: ["read_file"]
+        },
+        controlModel: {
+          selectedWorkflow: "refactor",
+          classification: {
+            workflow: "refactor",
+            confidence: 0.8,
+            rationale: "test"
+          },
+          promptShape: {
+            rewrittenTask: "task",
+            constraints: ["Prefer minimal changes"],
+            likelyTargets: [],
+            suggestedTools: ["read_file"]
+          },
+          contextPruning: null,
+          autonomyHints: {
+            previewPreference: "approval_gated",
+            preferRepoIntelligence: true,
+            preferGrep: true,
+            preferVerificationMode: "terminal_first",
+            retryBias: "tighten_context",
+            stopAfterPreview: false,
+            rationale: ["test"],
+            summary: "autonomy"
+          },
+          retryStrategy: null
+        },
         plan: {
           summary: "s",
           assumptions: [],
@@ -88,6 +123,7 @@ test("ZedSessionBridge forwards editor context and tracks session per workspace"
         applied: true,
         message: "done",
         workflowProfile: null,
+        controlModel: null,
         unifiedVerification: {
           overallStatus: "not_run",
           verificationDecision: "not_run",
@@ -183,8 +219,43 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
           sourceReferences: ["workflow:bugfix"],
           source: "verification-policy-v1"
         },
-        classification: {},
-        promptShape: {},
+        classification: {
+          workflow: "bugfix",
+          confidence: 0.8,
+          rationale: "test"
+        },
+        promptShape: {
+          rewrittenTask: "task",
+          constraints: ["Prefer minimal changes"],
+          likelyTargets: [],
+          suggestedTools: ["read_file"]
+        },
+        controlModel: {
+          selectedWorkflow: "bugfix",
+          classification: {
+            workflow: "bugfix",
+            confidence: 0.8,
+            rationale: "test"
+          },
+          promptShape: {
+            rewrittenTask: "task",
+            constraints: ["Prefer minimal changes"],
+            likelyTargets: [],
+            suggestedTools: ["read_file"]
+          },
+          contextPruning: null,
+          autonomyHints: {
+            previewPreference: "approval_gated",
+            preferRepoIntelligence: true,
+            preferGrep: true,
+            preferVerificationMode: "terminal_first",
+            retryBias: "tighten_context",
+            stopAfterPreview: false,
+            rationale: ["test"],
+            summary: "autonomy"
+          },
+          retryStrategy: null
+        },
         plan: {
           summary: "s",
           assumptions: [],
@@ -222,6 +293,7 @@ test("ZedSessionBridge approval and resume flow uses active session", async () =
         applied: true,
         message: "ok",
         workflowProfile: null,
+        controlModel: null,
         unifiedVerification: {
           overallStatus: "not_run",
           verificationDecision: "not_run",

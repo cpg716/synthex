@@ -58,7 +58,7 @@ export interface PlanResponse {
     source: "verification-policy-v1";
   } | null;
   classification?: {
-    workflow: string;
+    workflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
     confidence: number;
     rationale: string;
   };
@@ -67,6 +67,39 @@ export interface PlanResponse {
     constraints: string[];
     likelyTargets: string[];
     suggestedTools: string[];
+  };
+  controlModel?: {
+    selectedWorkflow: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+    classification: NonNullable<PlanResponse["classification"]>;
+    promptShape: NonNullable<PlanResponse["promptShape"]>;
+    contextPruning: {
+      maxFiles: number;
+      maxSummaries: number;
+      selectedFiles: string[];
+      selectedSummaries: string[];
+      droppedItems: string[];
+      preferredSources: string[];
+      rationale: string;
+      summary: string;
+    } | null;
+    autonomyHints: {
+      previewPreference: "preview_first" | "approval_gated";
+      preferRepoIntelligence: boolean;
+      preferGrep: boolean;
+      preferVerificationMode: "minimal" | "terminal_first" | "browser_first" | "combined";
+      retryBias: "tighten_context" | "refine_patch" | "stop";
+      stopAfterPreview: boolean;
+      rationale: string[];
+      summary: string;
+    };
+    retryStrategy: {
+      reasonKind: "parsing_issue" | "insufficient_context" | "weak_patch_proposal" | "failed_verification" | "approval_denial" | "preview_only_stop" | "verification_not_configured" | "completed";
+      strategy: "tighten_context" | "refine_patch" | "rerun_verification" | "stop";
+      shouldRetry: boolean;
+      nextStep: string;
+      rationale: string;
+      summary: string;
+    } | null;
   };
   plan: {
     summary: string;
@@ -141,6 +174,13 @@ export interface PlanResponse {
       result: "auto-approved" | "requires-approval" | "denied" | "cancelled";
       reason: string;
     }>;
+    controlModelDecisions: Array<{
+      stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+      summary: string;
+      rationale: string[];
+      selectedWorkflow?: "bugfix" | "refactor" | "feature" | "investigation" | "test_fix" | "review";
+      nextStep?: string;
+    }>;
   } | null;
   contextTrace?: {
     contextSources: string[];
@@ -148,6 +188,7 @@ export interface PlanResponse {
     languageHintContext: string;
     grepContext: string;
     additionalFileContext: string;
+    contextPruning: NonNullable<PlanResponse["controlModel"]>["contextPruning"];
   } | null;
   toolGovernorAudit?: Array<{
     traceId: string;

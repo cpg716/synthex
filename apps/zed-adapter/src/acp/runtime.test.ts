@@ -43,6 +43,32 @@ function buildTaskResult(sessionId: string): ZedSessionStartResult {
       sourceReferences: ["workflow:bugfix"],
       source: "verification-policy-v1"
     },
+    controlModel: {
+      selectedWorkflow: "bugfix",
+      classification: {
+        workflow: "bugfix",
+        confidence: 0.8,
+        rationale: "test"
+      },
+      promptShape: {
+        rewrittenTask: "task",
+        constraints: ["Prefer minimal changes"],
+        likelyTargets: [],
+        suggestedTools: ["read_file"]
+      },
+      contextPruning: null,
+      autonomyHints: {
+        previewPreference: "approval_gated",
+        preferRepoIntelligence: true,
+        preferGrep: true,
+        preferVerificationMode: "terminal_first",
+        retryBias: "tighten_context",
+        stopAfterPreview: false,
+        rationale: ["test"],
+        summary: "autonomy"
+      },
+      retryStrategy: null
+    },
     plan: {
       summary: "s",
       assumptions: [],
@@ -85,6 +111,7 @@ test("ACP runtime routes start_task and emits accepted/running/result events", a
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-1").workflowProfile,
+      controlModel: buildTaskResult("sess-1").controlModel,
       unifiedVerification: buildTaskResult("sess-1").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -140,6 +167,7 @@ test("ACP runtime handles initialize handshake request", async () => {
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-1").workflowProfile,
+      controlModel: buildTaskResult("sess-1").controlModel,
       unifiedVerification: buildTaskResult("sess-1").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -193,6 +221,7 @@ test("ACP runtime returns structured missing-session error", async () => {
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-x").workflowProfile,
+      controlModel: buildTaskResult("sess-x").controlModel,
       unifiedVerification: buildTaskResult("sess-x").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -236,6 +265,7 @@ test("ACP runtime maps approval mismatch error", async () => {
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-y").workflowProfile,
+      controlModel: buildTaskResult("sess-y").controlModel,
       unifiedVerification: buildTaskResult("sess-y").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -285,6 +315,7 @@ test("ACP runtime emits resumed_result_available and supports latest result look
       applied: true,
       message: "resumed",
       workflowProfile: buildTaskResult("sess-z").workflowProfile,
+      controlModel: buildTaskResult("sess-z").controlModel,
       unifiedVerification: buildTaskResult("sess-z").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -352,6 +383,7 @@ test("ACP runtime returns malformed bridge response error", async () => {
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-m").workflowProfile,
+      controlModel: buildTaskResult("sess-m").controlModel,
       unifiedVerification: buildTaskResult("sess-m").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,
@@ -402,6 +434,7 @@ test("ACP runtime can fetch latest recovered result from bridge when cache is em
       applied: true,
       message: "ok",
       workflowProfile: buildTaskResult("sess-recovered").workflowProfile,
+      controlModel: buildTaskResult("sess-recovered").controlModel,
       unifiedVerification: buildTaskResult("sess-recovered").unifiedVerification,
       pendingApprovals: [],
       terminalVerification: null,

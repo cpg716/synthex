@@ -217,6 +217,15 @@ export default function App() {
           </section>
 
           <section>
+            <h2>Control Model</h2>
+            <p><strong>Selected Workflow:</strong> {result.controlModel?.selectedWorkflow ?? "n/a"}</p>
+            <p><strong>Autonomy Summary:</strong> {result.controlModel?.autonomyHints?.summary ?? "No autonomy summary."}</p>
+            <p><strong>Context Pruning:</strong> {result.controlModel?.contextPruning?.summary ?? "No context pruning summary."}</p>
+            <p><strong>Retry Summary:</strong> {result.controlModel?.retryStrategy?.summary ?? "No retry strategy."}</p>
+            <pre>{JSON.stringify(result.controlModel, null, 2)}</pre>
+          </section>
+
+          <section>
             <h2>Plan</h2>
             <pre>{JSON.stringify(result.plan, null, 2)}</pre>
           </section>

@@ -50,6 +50,32 @@ test("AgentServerClient maps task plan request payload", async () => {
           sourceReferences: ["workflow:bugfix"],
           source: "verification-policy-v1"
         },
+        controlModel: {
+          selectedWorkflow: "bugfix",
+          classification: {
+            workflow: "bugfix",
+            confidence: 0.8,
+            rationale: "test"
+          },
+          promptShape: {
+            rewrittenTask: "task",
+            constraints: ["Prefer minimal changes"],
+            likelyTargets: [],
+            suggestedTools: ["read_file"]
+          },
+          contextPruning: null,
+          autonomyHints: {
+            previewPreference: "approval_gated",
+            preferRepoIntelligence: true,
+            preferGrep: true,
+            preferVerificationMode: "terminal_first",
+            retryBias: "tighten_context",
+            stopAfterPreview: false,
+            rationale: ["test"],
+            summary: "autonomy"
+          },
+          retryStrategy: null
+        },
         plan: {
           summary: "s",
           assumptions: [],

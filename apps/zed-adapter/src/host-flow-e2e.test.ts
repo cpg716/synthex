@@ -80,8 +80,43 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
           sourceReferences: ["workflow:bugfix"],
           source: "verification-policy-v1"
         },
-        classification: {},
-        promptShape: {},
+        classification: {
+          workflow: "bugfix",
+          confidence: 0.8,
+          rationale: "stub"
+        },
+        promptShape: {
+          rewrittenTask: "task",
+          constraints: ["Prefer minimal changes"],
+          likelyTargets: [],
+          suggestedTools: ["read_file"]
+        },
+        controlModel: {
+          selectedWorkflow: "bugfix",
+          classification: {
+            workflow: "bugfix",
+            confidence: 0.8,
+            rationale: "stub"
+          },
+          promptShape: {
+            rewrittenTask: "task",
+            constraints: ["Prefer minimal changes"],
+            likelyTargets: [],
+            suggestedTools: ["read_file"]
+          },
+          contextPruning: null,
+          autonomyHints: {
+            previewPreference: "approval_gated",
+            preferRepoIntelligence: true,
+            preferGrep: true,
+            preferVerificationMode: "terminal_first",
+            retryBias: "tighten_context",
+            stopAfterPreview: false,
+            rationale: ["stub"],
+            summary: "autonomy"
+          },
+          retryStrategy: null
+        },
         plan: {
           summary: "stub",
           assumptions: [],
@@ -149,6 +184,32 @@ test("near-live host flow works over stdio boundary (start -> approval -> resume
           executionBudget: { maxSteps: 2, allowGrep: true, allowExtraFileRead: true },
           verificationDefaults: { terminal: "required", browser: "optional" },
           reasons: ["stub"]
+        },
+        controlModel: {
+          selectedWorkflow: "bugfix",
+          classification: {
+            workflow: "bugfix",
+            confidence: 0.8,
+            rationale: "stub"
+          },
+          promptShape: {
+            rewrittenTask: "task",
+            constraints: ["Prefer minimal changes"],
+            likelyTargets: [],
+            suggestedTools: ["read_file"]
+          },
+          contextPruning: null,
+          autonomyHints: {
+            previewPreference: "approval_gated",
+            preferRepoIntelligence: true,
+            preferGrep: true,
+            preferVerificationMode: "terminal_first",
+            retryBias: "tighten_context",
+            stopAfterPreview: false,
+            rationale: ["stub"],
+            summary: "autonomy"
+          },
+          retryStrategy: null
         },
         unifiedVerification: {
           overallStatus: "not_run",

@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { PatchPreview, TaskPlan } from "@synthex/shared";
+import type { ControlModelDecisionSummary, PatchPreview, TaskPlan } from "@synthex/shared";
 import {
   createOrContinueSession,
   decideApproval,
@@ -50,6 +50,60 @@ function patch(filePath: string, beforeSnippet: string, afterSnippet: string): P
   };
 }
 
+function controlModelSummary(selectedWorkflow: "bugfix" | "investigation" = "bugfix"): ControlModelDecisionSummary {
+  return {
+    selectedWorkflow,
+    classification: {
+      workflow: selectedWorkflow,
+      confidence: 0.8,
+      rationale: "test"
+    },
+    promptShape: {
+      rewrittenTask: "task",
+      constraints: ["Prefer minimal changes"],
+      likelyTargets: [],
+      suggestedTools: ["read_file"]
+    },
+    contextPruning: null,
+    autonomyHints: {
+      previewPreference: selectedWorkflow === "investigation" ? "preview_first" : "approval_gated",
+      preferRepoIntelligence: true,
+      preferGrep: selectedWorkflow !== "investigation",
+      preferVerificationMode: "terminal_first",
+      retryBias: selectedWorkflow === "investigation" ? "stop" : "tighten_context",
+      stopAfterPreview: selectedWorkflow === "investigation",
+      rationale: ["test"],
+      summary: "autonomy summary"
+    },
+    retryStrategy: null
+  };
+}
+
+function executionTrace(entryFile: string, traceId: string) {
+  return {
+    traceId,
+    stepsAttempted: ["entry_file_only"],
+    repoIntelligenceQuery: null,
+    grepUsed: false,
+    grepQuery: null,
+    extraFileRead: null,
+    selectedContextSources: [entryFile],
+    toolDecisions: [],
+    controlModelDecisions: []
+  };
+}
+
+function contextTrace(entryFile: string) {
+  return {
+    contextSources: [entryFile],
+    repoIntelligenceContext: "",
+    languageHintContext: "",
+    grepContext: "",
+    additionalFileContext: "",
+    contextPruning: null
+  };
+}
+
 test("session transitions: pending -> approved -> applied", async () => {
   const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "session-apply-"));
   const entryFile = path.join(repoPath, "entry.ts");
@@ -63,26 +117,12 @@ test("session transitions: pending -> approved -> applied", async () => {
 
   const recorded = recordPlanResult(session.id, {
     classification,
-    promptShape: {},
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
     plan,
     patchPreview: patch(entryFile, "const x = 1;\n", "const x = 2;\n"),
-    executionTrace: {
-      traceId: "trace-a",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-a"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 
@@ -121,26 +161,12 @@ test("denied approval blocks resume apply", async () => {
 
   recordPlanResult(session.id, {
     classification,
-    promptShape: {},
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
     plan,
     patchPreview: patch(entryFile, "const y = 1;\n", "const y = 2;\n"),
-    executionTrace: {
-      traceId: "trace-b",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-b"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 
@@ -163,26 +189,12 @@ test("approved apply can run bounded browser verification", async () => {
 
   recordPlanResult(session.id, {
     classification,
-    promptShape: {},
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
     plan,
     patchPreview: patch(entryFile, "const b = 1;\n", "const b = 2;\n"),
-    executionTrace: {
-      traceId: "trace-browser",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-browser"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 
@@ -230,26 +242,12 @@ test("session store supports persistence write/read cycle", async () => {
   });
   recordPlanResult(session.id, {
     classification,
-    promptShape: {},
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
     plan,
     patchPreview: patch(entryFile, "const s = 1;\n", "const s = 2;\n"),
-    executionTrace: {
-      traceId: "trace-store-cycle",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-store-cycle"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 
@@ -282,27 +280,13 @@ test("investigation workflow remains preview-only and does not create pending ap
       confidence: 0.7,
       rationale: "investigation"
     },
+    controlModel: controlModelSummary("investigation"),
     workflowProfileOverride: "investigation",
-    promptShape: {},
+    promptShape: controlModelSummary("investigation").promptShape,
     plan,
     patchPreview: patch(entryFile, "const v = 1;\n", "const v = 2;\n"),
-    executionTrace: {
-      traceId: "trace-preview-only",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-preview-only"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 
@@ -326,26 +310,12 @@ test("session history captures planning and approval lifecycle", async () => {
 
   const recorded = recordPlanResult(session.id, {
     classification,
-    promptShape: {},
+    controlModel: controlModelSummary(),
+    promptShape: controlModelSummary().promptShape,
     plan,
     patchPreview: patch(entryFile, "const h = 1;\n", "const h = 2;\n"),
-    executionTrace: {
-      traceId: "trace-history",
-      stepsAttempted: ["entry_file_only"],
-      repoIntelligenceQuery: null,
-      grepUsed: false,
-      grepQuery: null,
-      extraFileRead: null,
-      selectedContextSources: [entryFile],
-      toolDecisions: []
-    },
-    contextTrace: {
-      contextSources: [entryFile],
-      repoIntelligenceContext: "",
-      languageHintContext: "",
-      grepContext: "",
-      additionalFileContext: ""
-    },
+    executionTrace: executionTrace(entryFile, "trace-history"),
+    contextTrace: contextTrace(entryFile),
     toolGovernorAudit: []
   });
 

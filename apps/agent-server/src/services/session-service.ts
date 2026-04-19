@@ -12,6 +12,8 @@ import type {
   BrowserVerificationInput,
   BrowserVerificationResult,
   ContextTrace,
+  ControlModelDecisionSummary,
+  ControlModelRetryStrategy,
   ControlModelTaskClassification,
   ExecutionTrace,
   PatchPreview,
@@ -23,6 +25,7 @@ import type {
   WorkflowKind,
   WorkflowProfile
 } from "@synthex/shared";
+import { chooseRetryStrategy } from "@synthex/control-model";
 import { ToolGovernor } from "@synthex/tool-governor";
 import { runBrowserVerification, runVerificationCommand } from "@synthex/tools";
 import { z } from "zod";
@@ -118,6 +121,7 @@ export interface SessionHistorySnapshot extends SessionRecentHistory {
 
 export interface SessionResultSnapshot {
   classification: ControlModelTaskClassification;
+  controlModel: ControlModelDecisionSummary;
   workflowProfile: WorkflowProfile;
   verificationPolicy: VerificationPolicyDecision;
   promptShape: unknown;
@@ -162,6 +166,7 @@ export interface PlanSessionInput {
 
 export interface PlanResultInput {
   classification: ControlModelTaskClassification;
+  controlModel: ControlModelDecisionSummary;
   workflowProfileOverride?: WorkflowKind;
   promptShape: unknown;
   plan: TaskPlan;
@@ -258,6 +263,7 @@ const sessionResultSnapshotSchema = z.object({
     confidence: z.number(),
     rationale: z.string()
   }),
+  controlModel: z.unknown().optional(),
   workflowProfile: z.object({
     name: z.enum(["bugfix", "refactor", "feature", "investigation", "test_fix", "review"]),
     autonomyLevel: z.enum(["conservative", "balanced"]),
@@ -461,6 +467,29 @@ function syncLatestResultRecentHistory(session: TaskSessionRecord): void {
   };
 }
 
+function updateLatestRetryStrategy(
+  session: TaskSessionRecord,
+  retryStrategy: ControlModelRetryStrategy | null
+): void {
+  if (!session.latestResult?.controlModel || !retryStrategy) {
+    return;
+  }
+  session.latestResult = {
+    ...session.latestResult,
+    controlModel: {
+      ...session.latestResult.controlModel,
+      retryStrategy
+    }
+  };
+  session.latestResult.executionTrace?.controlModelDecisions.push({
+    stage: "retry_strategy",
+    selectedWorkflow: session.latestResult.workflowProfile.name,
+    summary: retryStrategy.summary,
+    rationale: [retryStrategy.rationale],
+    nextStep: retryStrategy.nextStep
+  });
+}
+
 function pushBounded<T>(items: T[], next: T, maxItems: number): void {
   items.push(next);
   if (items.length > maxItems) {
@@ -571,6 +600,7 @@ function buildRuntimeErrorResponse(
     attemptNumber?: number;
     traceIds?: string[];
     verificationPolicy?: VerificationPolicyDecision;
+    retryReasonKind?: "insufficient_context" | "weak_patch_proposal" | "failed_verification";
   }
 ): {
   session: TaskSessionRecord;
@@ -602,6 +632,10 @@ function buildRuntimeErrorResponse(
     attemptNumber: input.attemptNumber,
     timestamp
   });
+  updateLatestRetryStrategy(session, chooseRetryStrategy({
+    workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+    reasonKind: input.retryReasonKind ?? "insufficient_context"
+  }));
   session.updatedAt = timestamp;
   syncLatestResultRecentHistory(session);
   persistSessions("runtime-error");
@@ -675,6 +709,40 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
     terminalVerification: (input.latestResult?.verificationResult ?? null) as VerificationResult | null,
     browserVerification: (input.latestResult?.browserVerificationResult ?? null) as BrowserVerificationResult | null
   });
+  const storedPromptShape = input.latestResult?.promptShape as Partial<ControlModelDecisionSummary["promptShape"]> | undefined;
+  const recoveredPromptShape = storedPromptShape?.rewrittenTask
+    ? {
+        rewrittenTask: storedPromptShape.rewrittenTask,
+        constraints: Array.isArray(storedPromptShape.constraints) ? storedPromptShape.constraints : [],
+        likelyTargets: Array.isArray(storedPromptShape.likelyTargets) ? storedPromptShape.likelyTargets : [],
+        suggestedTools: Array.isArray(storedPromptShape.suggestedTools) ? storedPromptShape.suggestedTools : []
+      }
+    : {
+        rewrittenTask: input.task,
+        constraints: [],
+        likelyTargets: input.entryFile ? [input.entryFile] : [],
+        suggestedTools: []
+      };
+  const recoveredContextPruning = (input.latestResult as { contextTrace?: { contextPruning?: ControlModelDecisionSummary["contextPruning"] } } | null)?.contextTrace?.contextPruning ?? null;
+  const recoveredControlModel = input.latestResult?.controlModel ?? {
+    selectedWorkflow: recoveredProfile.name,
+    classification,
+    promptShape: recoveredPromptShape,
+    contextPruning: recoveredContextPruning,
+    autonomyHints: {
+      previewPreference: recoveredProfile.applyMode === "preview_only" ? "preview_first" : "approval_gated",
+      preferRepoIntelligence: recoveredProfile.executionBudget.allowExtraFileRead,
+      preferGrep: recoveredProfile.executionBudget.allowGrep,
+      preferVerificationMode: input.defaultBrowserVerification?.url
+        ? (input.defaultVerificationCommand ? "combined" : "browser_first")
+        : (input.defaultVerificationCommand ? "terminal_first" : "minimal"),
+      retryBias: recoveredProfile.applyMode === "preview_only" ? "stop" : "tighten_context",
+      stopAfterPreview: recoveredProfile.applyMode === "preview_only",
+      rationale: ["Recovered legacy control-model summary from persisted session state."],
+      summary: `Recovered ${recoveredProfile.name} orchestration summary from durable session state.`
+    },
+    retryStrategy: null
+  } satisfies ControlModelDecisionSummary;
 
   const session: TaskSessionRecord = {
     id: input.id,
@@ -692,6 +760,7 @@ function restoreSession(input: PersistedTaskSessionRecord): TaskSessionRecord {
       ? {
           ...input.latestResult,
           classification,
+          controlModel: recoveredControlModel,
           workflowProfile: recoveredProfile,
           verificationPolicy: recoveredPolicy,
           unifiedVerification: recoveredUnified,
@@ -1018,6 +1087,7 @@ export function recordPlanResult(
 
   session.latestResult = {
     classification: input.classification,
+    controlModel: input.controlModel,
     workflowProfile,
     verificationPolicy,
     promptShape: input.promptShape,
@@ -1038,7 +1108,9 @@ export function recordPlanResult(
     payload: {
       workflow: workflowProfile.name,
       steps: input.plan.steps.length,
-      candidateFiles: input.plan.candidateFiles.length
+      candidateFiles: input.plan.candidateFiles.length,
+      autonomy: input.controlModel.autonomyHints.summary,
+      context: input.controlModel.contextPruning?.summary ?? "No context pruning summary."
     },
     traceIds: uniqueStrings([input.executionTrace?.traceId ?? null]),
     attemptNumber: attempt.attemptNumber
@@ -1091,6 +1163,7 @@ export function recordPlanResult(
             recentHistory: getRecentHistory(session)
           }
         : null;
+      updateLatestRetryStrategy(session, input.controlModel.retryStrategy);
       updateAttempt(session, attempt.attemptNumber, {
         status: "preview_only",
         outcome: `Preview generated for ${compactPath(input.patchPreview.filePath)}; apply disabled by workflow.`,
@@ -1149,6 +1222,7 @@ export function recordPlanResult(
         traceIds: [approval.traceId]
       });
     } else {
+      updateLatestRetryStrategy(session, input.controlModel.retryStrategy);
       updateAttempt(session, attempt.attemptNumber, {
         status: decision.result === "auto-approved" ? "ready_to_resume" : "blocked",
         outcome: truncateText(`Governor decision: ${decision.result}. ${decision.reason}`, MAX_SUMMARY_LENGTH),
@@ -1215,6 +1289,12 @@ export function decideApproval(
     traceIds: [approval.traceId],
     attemptNumber: attempt?.attemptNumber
   });
+  if (decision !== "approve") {
+    updateLatestRetryStrategy(session, chooseRetryStrategy({
+      workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      reasonKind: "approval_denial"
+    }));
+  }
   updateAttempt(session, attempt?.attemptNumber, {
     status: decision === "approve" ? "ready_to_resume" : "blocked",
     outcome: decision === "approve"
@@ -1293,6 +1373,10 @@ export async function resumeSession(
       terminalVerification: session.latestResult?.verificationResult ?? null,
       browserVerification: session.latestResult?.browserVerificationResult ?? null
     });
+    updateLatestRetryStrategy(session, chooseRetryStrategy({
+      workflow: session.latestResult?.workflowProfile.name ?? session.selectedWorkflowProfile ?? "investigation",
+      reasonKind: session.status === "denied" ? "approval_denial" : "preview_only_stop"
+    }));
     persistSessions("resume-no-approved-action");
     return {
       session,
@@ -1360,6 +1444,10 @@ export async function resumeSession(
   });
 
   if (decision.result !== "auto-approved") {
+    updateLatestRetryStrategy(session, chooseRetryStrategy({
+      workflow: workflowProfile.name,
+      reasonKind: "approval_denial"
+    }));
     updateAttempt(session, attempt.attemptNumber, {
       status: "blocked",
       outcome: "Resume blocked because policy did not auto-approve the action.",
@@ -1390,7 +1478,8 @@ export async function resumeSession(
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
-      verificationPolicy
+      verificationPolicy,
+      retryReasonKind: "insufficient_context"
     });
   }
 
@@ -1402,7 +1491,8 @@ export async function resumeSession(
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
-      verificationPolicy
+      verificationPolicy,
+      retryReasonKind: "weak_patch_proposal"
     });
   }
 
@@ -1416,7 +1506,8 @@ export async function resumeSession(
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
-      verificationPolicy
+      verificationPolicy,
+      retryReasonKind: "insufficient_context"
     });
   }
 
@@ -1428,7 +1519,8 @@ export async function resumeSession(
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
-      verificationPolicy
+      verificationPolicy,
+      retryReasonKind: "weak_patch_proposal"
     });
   }
 
@@ -1447,7 +1539,8 @@ export async function resumeSession(
       approval,
       attemptNumber: attempt.attemptNumber,
       traceIds: [approval.traceId],
-      verificationPolicy
+      verificationPolicy,
+      retryReasonKind: "weak_patch_proposal"
     });
   }
 
@@ -1628,7 +1721,8 @@ export async function resumeSession(
             approval,
             attemptNumber: attempt.attemptNumber,
             traceIds: [runDecision.traceId],
-            verificationPolicy
+            verificationPolicy,
+            retryReasonKind: "failed_verification"
           });
         }
         recordTimelineEvent(session, {
@@ -1696,12 +1790,22 @@ export async function resumeSession(
     terminalVerification: verificationResult,
     browserVerification: browserVerificationResult
   });
+  updateLatestRetryStrategy(session, chooseRetryStrategy({
+    workflow: workflowProfile.name,
+    reasonKind: unifiedVerification.overallStatus === "fail"
+      ? "failed_verification"
+      : !verificationCommand && verificationPolicy.terminal === "required"
+        ? "verification_not_configured"
+        : "completed",
+    autonomyHints: session.latestResult?.controlModel?.autonomyHints
+  }));
   recordTimelineEvent(session, {
     type: "verification_result_aggregated",
     summary: `Verification aggregated as ${unifiedVerification.overallStatus}.`,
     payload: {
       overallStatus: unifiedVerification.overallStatus,
-      verificationDecision: unifiedVerification.verificationDecision
+      verificationDecision: unifiedVerification.verificationDecision,
+      retry: session.latestResult?.controlModel?.retryStrategy?.summary ?? "No retry summary."
     },
     traceIds: unifiedVerification.traceIds,
     attemptNumber: attempt.attemptNumber
@@ -1727,6 +1831,7 @@ export async function resumeSession(
         verificationResult,
         browserVerificationResult,
         unifiedVerification,
+        controlModel: session.latestResult.controlModel,
         toolGovernorAudit: session.governor.getAuditRecords(),
         recentHistory: getRecentHistory(session)
       }

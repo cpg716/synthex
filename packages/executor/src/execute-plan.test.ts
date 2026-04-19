@@ -38,6 +38,8 @@ test("executePlan uses entry file only for simple task", async () => {
   assert.equal(result.repoIntelligenceContext.includes("No repo-intelligence candidates.") || result.repoIntelligenceContext.length > 0, true);
   assert.equal(result.executionTrace.traceId, "trace-simple");
   assert.equal(result.executionTrace.toolDecisions.length > 0, true);
+  assert.equal(result.executionTrace.controlModelDecisions.some((decision) => decision.stage === "context_pruning"), true);
+  assert.ok(result.contextTrace.contextPruning);
 });
 
 test("executePlan uses grep and optionally reads one extra file", async () => {
@@ -66,4 +68,6 @@ test("executePlan uses grep and optionally reads one extra file", async () => {
   assert.equal(result.languageHintContext.includes("score="), true);
   assert.equal(result.executionTrace.grepUsed, true);
   assert.equal(result.executionTrace.extraFileRead !== null, true);
+  assert.ok(result.contextTrace.contextPruning);
+  assert.equal(result.contextTrace.contextPruning?.selectedFiles.includes(entryPath), true);
 });

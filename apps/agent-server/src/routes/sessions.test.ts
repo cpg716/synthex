@@ -58,6 +58,7 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.ok(approvalId);
     assert.equal(Array.isArray(body.recentHistory?.timeline), true);
     assert.equal(Array.isArray(body.recentHistory?.attempts), true);
+    assert.ok(body.controlModel);
 
     const listed = await app.inject({
       method: "GET",
@@ -86,6 +87,7 @@ test("session approval endpoints support approve/deny/list/resume flow", async (
     assert.equal(String(resumeBody.verificationResult?.stdout ?? "").includes("route-verify-ok"), true);
     assert.ok(resumeBody.unifiedVerification);
     assert.equal(Array.isArray(resumeBody.recentHistory?.timeline), true);
+    assert.ok(resumeBody.controlModel);
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();

@@ -1,3 +1,5 @@
+import type { ContextPruneResult, WorkflowKind } from "./control-model.js";
+
 export type ApprovalResult = "auto-approved" | "requires-approval" | "denied" | "cancelled";
 export type ToolRiskLevel = "safe" | "moderate" | "risky" | "destructive";
 
@@ -9,6 +11,14 @@ export interface ToolGovernorDecisionTrace {
   reason: string;
 }
 
+export interface ControlModelDecisionTrace {
+  stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+  summary: string;
+  rationale: string[];
+  selectedWorkflow?: WorkflowKind;
+  nextStep?: string;
+}
+
 export interface ExecutionTrace {
   traceId: string;
   stepsAttempted: string[];
@@ -18,6 +28,7 @@ export interface ExecutionTrace {
   extraFileRead: string | null;
   selectedContextSources: string[];
   toolDecisions: ToolGovernorDecisionTrace[];
+  controlModelDecisions: ControlModelDecisionTrace[];
 }
 
 export interface ContextTrace {
@@ -26,4 +37,5 @@ export interface ContextTrace {
   languageHintContext: string;
   grepContext: string;
   additionalFileContext: string;
+  contextPruning: ContextPruneResult | null;
 }

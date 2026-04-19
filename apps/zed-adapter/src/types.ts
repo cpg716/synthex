@@ -35,6 +35,67 @@ export interface WorkflowProfileShape {
   reasons: string[];
 }
 
+export interface ControlModelTaskClassificationShape {
+  workflow: WorkflowKind;
+  confidence: number;
+  rationale: string;
+}
+
+export interface ControlModelPromptShape {
+  rewrittenTask: string;
+  constraints: string[];
+  likelyTargets: string[];
+  suggestedTools: string[];
+}
+
+export interface ContextPruningShape {
+  maxFiles: number;
+  maxSummaries: number;
+  selectedFiles: string[];
+  selectedSummaries: string[];
+  droppedItems: string[];
+  preferredSources: string[];
+  rationale: string;
+  summary: string;
+}
+
+export interface ControlModelAutonomyHintsShape {
+  previewPreference: "preview_first" | "approval_gated";
+  preferRepoIntelligence: boolean;
+  preferGrep: boolean;
+  preferVerificationMode: "minimal" | "terminal_first" | "browser_first" | "combined";
+  retryBias: "tighten_context" | "refine_patch" | "stop";
+  stopAfterPreview: boolean;
+  rationale: string[];
+  summary: string;
+}
+
+export interface ControlModelRetryStrategyShape {
+  reasonKind:
+    | "parsing_issue"
+    | "insufficient_context"
+    | "weak_patch_proposal"
+    | "failed_verification"
+    | "approval_denial"
+    | "preview_only_stop"
+    | "verification_not_configured"
+    | "completed";
+  strategy: "tighten_context" | "refine_patch" | "rerun_verification" | "stop";
+  shouldRetry: boolean;
+  nextStep: string;
+  rationale: string;
+  summary: string;
+}
+
+export interface ControlModelDecisionSummaryShape {
+  selectedWorkflow: WorkflowKind;
+  classification: ControlModelTaskClassificationShape;
+  promptShape: ControlModelPromptShape;
+  contextPruning: ContextPruningShape | null;
+  autonomyHints: ControlModelAutonomyHintsShape;
+  retryStrategy: ControlModelRetryStrategyShape | null;
+}
+
 export interface VerificationPolicyShape {
   workflow: WorkflowKind;
   terminal: "required" | "optional" | "skipped";
@@ -112,6 +173,13 @@ export interface ExecutionTraceShape {
   extraFileRead: string | null;
   selectedContextSources: string[];
   toolDecisions: ToolDecisionShape[];
+  controlModelDecisions: Array<{
+    stage: "task_classification" | "prompt_shape" | "workflow_autonomy" | "context_pruning" | "retry_strategy";
+    summary: string;
+    rationale: string[];
+    selectedWorkflow?: WorkflowKind;
+    nextStep?: string;
+  }>;
 }
 
 export interface ContextTraceShape {
@@ -120,6 +188,7 @@ export interface ContextTraceShape {
   languageHintContext: string;
   grepContext: string;
   additionalFileContext: string;
+  contextPruning: ContextPruningShape | null;
 }
 
 export interface TerminalVerificationShape {
@@ -220,8 +289,9 @@ export interface AgentPlanResponse {
   workflowProfile: WorkflowProfileShape;
   verificationPolicy: VerificationPolicyShape;
   unifiedVerification: UnifiedVerificationShape;
-  classification?: unknown;
-  promptShape?: unknown;
+  classification?: ControlModelTaskClassificationShape;
+  promptShape?: ControlModelPromptShape;
+  controlModel?: ControlModelDecisionSummaryShape;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   verificationResult: TerminalVerificationShape | null;
@@ -245,6 +315,7 @@ export interface AgentResumeResponse {
   applied: boolean;
   message: string;
   workflowProfile: WorkflowProfileShape | null;
+  controlModel?: ControlModelDecisionSummaryShape | null;
   unifiedVerification: UnifiedVerificationShape;
   verificationResult: TerminalVerificationShape | null;
   browserVerificationResult: BrowserVerificationShape | null;
@@ -257,6 +328,7 @@ export interface AgentLatestSessionResponse {
   sessionId: string;
   status: string;
   workflowProfile?: WorkflowProfileShape | null;
+  controlModel?: ControlModelDecisionSummaryShape | null;
   unifiedVerification?: UnifiedVerificationShape | null;
   latestResult: AgentResumeResponse["latestResult"];
   pendingApprovals: PendingApprovalShape[];
@@ -278,6 +350,7 @@ export interface ZedSessionStartResult {
   workflowProfile: WorkflowProfileShape;
   verificationPolicy: VerificationPolicyShape;
   unifiedVerification: UnifiedVerificationShape;
+  controlModel?: ControlModelDecisionSummaryShape;
   plan: TaskPlanShape;
   patchPreview: PatchPreviewShape | null;
   executionTrace: ExecutionTraceShape | null;
@@ -295,6 +368,7 @@ export interface ZedResumeResult {
   applied: boolean;
   message: string;
   workflowProfile: WorkflowProfileShape | null;
+  controlModel?: ControlModelDecisionSummaryShape | null;
   unifiedVerification: UnifiedVerificationShape;
   pendingApprovals: PendingApprovalShape[];
   terminalVerification: TerminalVerificationShape | null;
