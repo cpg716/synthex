@@ -36,8 +36,17 @@ The adapter now exposes a real process boundary for local ACP-style integration:
 - **Input channel:** `stdin` line-delimited JSON messages (one request per line)
 - **Output channel:** `stdout` line-delimited JSON envelopes
 - **Envelope kinds:** `startup`, `event`, `response`, `transport_error`
+- **Protocol marker:** `protocol: "acp-stdio-v1"` on every outbound envelope
 
 This is implemented by `AcpIoBoundary`, which wraps `AcpTransport` and emits runtime events + final responses over the same concrete output channel.
+
+Inbound compatibility assumptions:
+
+- accepts raw runtime request JSON
+- accepts wrapped request envelope:
+  - `{ "kind": "request", "request": { ...runtimeRequest } }`
+- supports explicit handshake request:
+  - `type: "initialize"`
 
 ## Message + Update Pattern
 
@@ -60,6 +69,12 @@ Over stdio, event and response lifecycle is:
 2. boundary emits zero or more `event` envelopes
 3. boundary emits one `response` envelope
 4. boundary may emit `transport_error` for processing failures
+
+Handshake lifecycle:
+
+1. adapter process emits `startup` envelope
+2. host sends `initialize` request
+3. adapter returns `response` with protocol/capability summary
 
 ## Error Handling
 
@@ -110,6 +125,19 @@ export AGENT_SERVER_URL=http://localhost:8787
 
 The adapter defaults to `http://localhost:8787`.
 
+## Installable Packaging Strategy
+
+Packaging metadata for near-real external-agent launch is included at:
+
+- `apps/zed-adapter/packaging/zed-external-agent.json`
+
+This defines:
+
+- stdio transport assumption
+- launch command/args (`pnpm --filter @local-cursor/zed-adapter start`)
+- expected env (`AGENT_SERVER_URL`)
+- platform/runtime assumptions
+
 ## Local Message Smoke Test
 
 Send a request line to the adapter:
@@ -123,6 +151,18 @@ Run adapter tests:
 ```bash
 pnpm --filter @local-cursor/zed-adapter test
 pnpm --filter @local-cursor/zed-adapter typecheck
+```
+
+Run stdio validation helper:
+
+```bash
+pnpm --filter @local-cursor/zed-adapter validate:stdio
+```
+
+Optional near-real task flow (requires agent-server + model config):
+
+```bash
+VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @local-cursor/zed-adapter validate:stdio
 ```
 
 ## Current Boundaries

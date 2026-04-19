@@ -25,9 +25,12 @@ test("AcpTransport routes parsed message to runtime handler", async () => {
   const events: ZedRuntimeEvent[] = [];
   const response = await transport.handleMessage(
     JSON.stringify({
-      requestId: "m1",
-      type: "list_approvals",
-      payload: {}
+      kind: "request",
+      request: {
+        requestId: "m1",
+        type: "list_approvals",
+        payload: {}
+      }
     }),
     (event) => events.push(event)
   );
@@ -53,6 +56,7 @@ test("AcpTransport returns structured error for malformed JSON", async () => {
   assert.equal(response.ok, false);
   if (!response.ok) {
     assert.equal(response.error.message.includes("Malformed ACP message JSON"), true);
+    assert.equal(response.error.code, "MALFORMED_REQUEST_ENVELOPE");
   }
   assert.equal(events[0]?.type, "runtime_error");
 });
@@ -77,5 +81,6 @@ test("AcpTransport returns structured error for unknown request type", async () 
   assert.equal(response.ok, false);
   if (!response.ok) {
     assert.equal(response.error.message.includes("Unknown ACP request type"), true);
+    assert.equal(response.error.code, "MALFORMED_REQUEST_ENVELOPE");
   }
 });

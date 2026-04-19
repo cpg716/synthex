@@ -177,6 +177,14 @@ export interface ZedResumeResult {
 export type ZedRuntimeRequest =
   | {
       requestId: string;
+      type: "initialize";
+      payload: {
+        host?: string;
+        protocolVersion?: string;
+      };
+    }
+  | {
+      requestId: string;
       type: "start_task";
       payload: ZedTaskRequest;
     }
@@ -222,6 +230,7 @@ export type ZedRuntimeRequest =
 export interface ZedRuntimeError {
   code:
     | "UNKNOWN_REQUEST_TYPE"
+    | "MALFORMED_REQUEST_ENVELOPE"
     | "MISSING_SESSION_ID"
     | "APPROVAL_MISMATCH"
     | "BRIDGE_FAILURE"
@@ -283,6 +292,7 @@ export type ZedRuntimeEvent =
 
 export type AcpIoOutboundMessage =
   | {
+      protocol: "acp-stdio-v1";
       kind: "startup";
       adapter: string;
       version: string;
@@ -290,16 +300,19 @@ export type AcpIoOutboundMessage =
       detail: string;
     }
   | {
+      protocol: "acp-stdio-v1";
       kind: "event";
       event: ZedRuntimeEvent;
       timestamp: string;
     }
   | {
+      protocol: "acp-stdio-v1";
       kind: "response";
       response: ZedRuntimeResponse;
       timestamp: string;
     }
   | {
+      protocol: "acp-stdio-v1";
       kind: "transport_error";
       error: {
         code: "TRANSPORT_PARSE_FAILURE" | "TRANSPORT_PROCESSING_FAILURE";

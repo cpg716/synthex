@@ -47,7 +47,7 @@ Run:
 
 ```bash
 pnpm --filter @local-cursor/agent-server dev
-pnpm --filter @local-cursor/zed-adapter dev
+pnpm --filter @local-cursor/zed-adapter start
 ```
 
 Optional:
@@ -55,6 +55,28 @@ Optional:
 ```bash
 export AGENT_SERVER_URL=http://localhost:8787
 ```
+
+Validate stdio ACP boundary:
+
+```bash
+pnpm --filter @local-cursor/zed-adapter validate:stdio
+```
+
+Packaging metadata for near-real Zed external-agent install flow:
+
+- `apps/zed-adapter/packaging/zed-external-agent.json`
+
+ACP host compatibility assumptions (current milestone):
+
+- stdio line-delimited JSON request input
+- stdio line-delimited JSON envelope output
+- protocol marker: `acp-stdio-v1`
+- startup + initialize handshake supported
+
+What remains before full editor-native UX:
+
+- direct wiring to real Zed ACP host framing/launch contract
+- editor panel rendering and richer in-editor interactions
 
 ## Philosophy
 

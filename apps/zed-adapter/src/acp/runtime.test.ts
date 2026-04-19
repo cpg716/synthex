@@ -74,6 +74,43 @@ test("ACP runtime routes start_task and emits accepted/running/result events", a
   );
 });
 
+test("ACP runtime handles initialize handshake request", async () => {
+  const bridge: RuntimeBridge = {
+    getSessionIdForWorkspace: () => null,
+    ensureSession: async () => ({ sessionId: "sess-1", status: "active", pendingApprovals: [] }),
+    startOrContinueTask: async () => buildTaskResult("sess-1"),
+    listPendingApprovals: async () => ({ sessionId: "sess-1", status: "active", pendingApprovals: [] }),
+    decideApproval: async () => ({ sessionId: "sess-1", status: "ready_to_resume" }),
+    resumeSession: async () => ({
+      sessionId: "sess-1",
+      status: "applied",
+      applied: true,
+      message: "ok",
+      pendingApprovals: [],
+      terminalVerification: null,
+      browserVerification: null,
+      latest: null
+    })
+  };
+
+  const runtime = new AcpRuntime({ bridge });
+  const response = await runtime.handleRequest({
+    requestId: "init-1",
+    type: "initialize",
+    payload: {
+      host: "zed",
+      protocolVersion: "acp-stdio-v1"
+    }
+  });
+
+  assert.equal(response.ok, true);
+  if (response.ok) {
+    const data = response.data as Record<string, unknown>;
+    assert.equal(data.protocol, "acp-stdio-v1");
+    assert.equal(data.host, "zed");
+  }
+});
+
 test("ACP runtime returns structured missing-session error", async () => {
   const bridge: RuntimeBridge = {
     getSessionIdForWorkspace: () => null,

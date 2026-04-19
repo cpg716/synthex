@@ -1,0 +1,25 @@
+{
+  "name": "local-cursor-zed-adapter",
+  "displayName": "Local Cursor Adapter",
+  "version": "0.0.1",
+  "transport": "stdio",
+  "command": "pnpm",
+  "args": [
+    "--filter",
+    "@local-cursor/zed-adapter",
+    "start"
+  ],
+  "env": {
+    "AGENT_SERVER_URL": "http://localhost:8787"
+  },
+  "platformNotes": {
+    "requires": [
+      "Node.js 20+",
+      "pnpm workspace access"
+    ],
+    "assumptions": [
+      "adapter launched from local-cursor repo root",
+      "agent-server reachable at AGENT_SERVER_URL"
+    ]
+  }
+}

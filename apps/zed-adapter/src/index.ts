@@ -30,8 +30,7 @@ export function createAdapterRuntime() {
 }
 
 async function main(): Promise<void> {
-  const { manifest, ioBoundary } = createAdapterRuntime();
-  process.stderr.write(`[zed-adapter] starting ACP stdin/stdout boundary (${manifest.name}@${manifest.version})\n`);
+  const { ioBoundary } = createAdapterRuntime();
   ioBoundary.start();
 
   process.on("SIGINT", () => {

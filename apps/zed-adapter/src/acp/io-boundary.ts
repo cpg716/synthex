@@ -40,6 +40,7 @@ export class AcpIoBoundary {
 
     if (this.emitStartup) {
       this.write({
+        protocol: "acp-stdio-v1",
         kind: "startup",
         adapter: "local-cursor-zed-adapter",
         version: "0.0.1",
@@ -73,12 +74,14 @@ export class AcpIoBoundary {
         this.emitEvent(event);
       });
       this.write({
+        protocol: "acp-stdio-v1",
         kind: "response",
         response,
         timestamp: this.now().toISOString()
       });
     } catch (error) {
       this.write({
+        protocol: "acp-stdio-v1",
         kind: "transport_error",
         error: {
           code: "TRANSPORT_PROCESSING_FAILURE",
@@ -92,6 +95,7 @@ export class AcpIoBoundary {
 
   private emitEvent(event: ZedRuntimeEvent): void {
     this.write({
+      protocol: "acp-stdio-v1",
       kind: "event",
       event,
       timestamp: this.now().toISOString()

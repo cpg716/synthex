@@ -8,6 +8,7 @@ export interface AcpTransportOptions {
 export class AcpTransport {
   private readonly runtime: AcpRuntime;
   private static readonly VALID_REQUEST_TYPES = new Set([
+    "initialize",
     "start_task",
     "continue_task",
     "list_approvals",
@@ -29,6 +30,7 @@ export class AcpTransport {
       return this.runtime.handleRequest(parsed, onEvent);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Malformed ACP message.";
+      const parseError = message.includes("Malformed ACP") || message.includes("Unknown ACP request type");
       const fallbackType = typeof input === "string" ? "get_latest_session_result" : input.type;
       const fallbackRequestId =
         typeof input === "string" ? "unknown-request" : input.requestId;
@@ -37,7 +39,7 @@ export class AcpTransport {
         requestId: fallbackRequestId,
         type: fallbackType,
         error: {
-          code: "BRIDGE_FAILURE",
+          code: parseError ? "MALFORMED_REQUEST_ENVELOPE" : "BRIDGE_FAILURE",
           message,
           details: typeof input === "string" ? input.slice(0, 200) : input
         }
@@ -67,7 +69,11 @@ export class AcpTransport {
       throw new Error("Malformed ACP message payload.");
     }
 
-    const candidate = parsed as Record<string, unknown>;
+    let candidate = parsed as Record<string, unknown>;
+    if (candidate.kind === "request" && typeof candidate.request === "object" && candidate.request !== null) {
+      candidate = candidate.request as Record<string, unknown>;
+    }
+
     if (typeof candidate.requestId !== "string" || typeof candidate.type !== "string") {
       throw new Error("Malformed ACP message fields.");
     }

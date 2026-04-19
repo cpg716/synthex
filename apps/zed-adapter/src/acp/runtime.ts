@@ -97,6 +97,29 @@ export class AcpRuntime {
 
     try {
       switch (request.type) {
+        case "initialize": {
+          return {
+            ok: true,
+            requestId: request.requestId,
+            type: request.type,
+            data: {
+              protocol: "acp-stdio-v1",
+              adapter: "local-cursor-zed-adapter",
+              capabilities: [
+                "initialize",
+                "start_task",
+                "continue_task",
+                "list_approvals",
+                "decide_approval",
+                "resume_session",
+                "get_latest_session_result"
+              ],
+              host: request.payload.host ?? "unknown",
+              acceptedProtocolVersion: request.payload.protocolVersion ?? "acp-stdio-v1"
+            }
+          };
+        }
+
         case "start_task":
         case "continue_task": {
           safeEmit({ type: "task_accepted", requestId: request.requestId, detail: "Task accepted by ACP runtime." });

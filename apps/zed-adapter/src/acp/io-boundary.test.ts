@@ -40,6 +40,7 @@ test("AcpIoBoundary emits startup envelope on start", () => {
 
   const lines = readJsonLines(outputBuffer);
   assert.equal(lines.length >= 1, true);
+  assert.equal(lines[0]?.protocol, "acp-stdio-v1");
   assert.equal(lines[0]?.kind, "startup");
 });
 
@@ -77,6 +78,7 @@ test("AcpIoBoundary writes runtime events and response over output channel", asy
 
   const lines = readJsonLines(outputBuffer);
   assert.equal(lines.length, 2);
+  assert.equal(lines[0]?.protocol, "acp-stdio-v1");
   assert.equal(lines[0]?.kind, "event");
   assert.equal((lines[0]?.event as Record<string, unknown>)?.type, "task_accepted");
   assert.equal(lines[1]?.kind, "response");
@@ -101,6 +103,7 @@ test("AcpIoBoundary returns structured malformed input response", async () => {
 
   const lines = readJsonLines(outputBuffer);
   assert.equal(lines.length, 2);
+  assert.equal(lines[1]?.protocol, "acp-stdio-v1");
   assert.equal(lines[0]?.kind, "event");
   assert.equal((lines[0]?.event as Record<string, unknown>)?.type, "runtime_error");
   assert.equal(lines[1]?.kind, "response");
@@ -127,6 +130,7 @@ test("AcpIoBoundary emits transport_error when transport throws", async () => {
   await boundary.processLine('{"requestId":"r2","type":"list_approvals","payload":{}}');
   const lines = readJsonLines(outputBuffer);
   assert.equal(lines.length, 1);
+  assert.equal(lines[0]?.protocol, "acp-stdio-v1");
   assert.equal(lines[0]?.kind, "transport_error");
   assert.equal(((lines[0]?.error as Record<string, unknown>)?.code), "TRANSPORT_PROCESSING_FAILURE");
 });
