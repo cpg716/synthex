@@ -1,5 +1,7 @@
 # DEVELOPMENT GUIDE
 
+This guide is for contributors and local operators working on Synthex v1.0.0.
+
 ## Philosophy
 
 Build in vertical slices, not layers.
@@ -47,6 +49,16 @@ pnpm --filter @synthex/web-debugger dev
 pnpm --filter @synthex/zed-adapter start
 ```
 
+Required vs optional:
+
+- required for core local runs:
+  - `agent-server`
+  - LM Studio or equivalent OpenAI-compatible local endpoint
+- optional:
+  - `web-debugger` for inspection and manual workflows
+  - `zed-adapter` for ACP/editor integration
+  - browser verification dependencies when exercising browser flows
+
 ## Rules
 
 - Do not overbuild early
@@ -69,7 +81,7 @@ pnpm --filter @synthex/zed-adapter start
 - To fully reset recovered session state:
   1. stop `agent-server`
   2. delete the state file
-3. restart `agent-server`
+  3. restart `agent-server`
 
 ### Startup Expectations
 
@@ -116,6 +128,12 @@ Zed adapter cannot connect:
 - confirm `agent-server` is running
 - set `AGENT_SERVER_URL`
 - run `pnpm --filter @synthex/zed-adapter validate:stdio`
+
+Docs/runtime alignment:
+
+- README is the operator-facing quick start
+- this guide is the contributor-facing runbook
+- `docs/architecture/zed-integration.md` is the editor/adapter-specific setup reference
 
 ## Integration Order
 

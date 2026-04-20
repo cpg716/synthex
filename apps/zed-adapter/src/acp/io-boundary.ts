@@ -43,7 +43,7 @@ export class AcpIoBoundary {
         protocol: "acp-stdio-v1",
         kind: "startup",
         adapter: "synthex-zed-adapter",
-        version: "0.0.1",
+        version: "1.0.0",
         timestamp: this.now().toISOString(),
         detail: "ACP stdin/stdout boundary started."
       });

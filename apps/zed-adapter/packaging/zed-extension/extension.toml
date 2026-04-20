@@ -1,6 +1,6 @@
 id = "synthex-zed-agent"
 name = "Synthex Zed Agent"
-version = "0.0.1"
+version = "1.0.0"
 schema_version = 1
 description = "Synthex ACP external agent bridge for Zed."
 authors = ["Synthex Contributors"]
@@ -14,21 +14,21 @@ icon = "icon/agent.svg"
 AGENT_SERVER_URL = "http://localhost:8787"
 
 [agent_servers.synthex.targets.darwin-aarch64]
-archive = "https://github.com/example/synthex/releases/download/v0.0.1/synthex-zed-adapter-darwin-aarch64.tar.gz"
+archive = "https://github.com/example/synthex/releases/download/v1.0.0/synthex-zed-adapter-darwin-aarch64.tar.gz"
 cmd = "pnpm"
 args = ["--filter", "@synthex/zed-adapter", "start"]
 
 [agent_servers.synthex.targets.darwin-x86_64]
-archive = "https://github.com/example/synthex/releases/download/v0.0.1/synthex-zed-adapter-darwin-x86_64.tar.gz"
+archive = "https://github.com/example/synthex/releases/download/v1.0.0/synthex-zed-adapter-darwin-x86_64.tar.gz"
 cmd = "pnpm"
 args = ["--filter", "@synthex/zed-adapter", "start"]
 
 [agent_servers.synthex.targets.linux-x86_64]
-archive = "https://github.com/example/synthex/releases/download/v0.0.1/synthex-zed-adapter-linux-x86_64.tar.gz"
+archive = "https://github.com/example/synthex/releases/download/v1.0.0/synthex-zed-adapter-linux-x86_64.tar.gz"
 cmd = "pnpm"
 args = ["--filter", "@synthex/zed-adapter", "start"]
 
 [agent_servers.synthex.targets.windows-x86_64]
-archive = "https://github.com/example/synthex/releases/download/v0.0.1/synthex-zed-adapter-windows-x86_64.zip"
+archive = "https://github.com/example/synthex/releases/download/v1.0.0/synthex-zed-adapter-windows-x86_64.zip"
 cmd = "pnpm.cmd"
 args = ["--filter", "@synthex/zed-adapter", "start"]

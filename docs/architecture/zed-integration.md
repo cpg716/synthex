@@ -1,8 +1,10 @@
 # Zed Integration
 
+This document describes the Synthex v1.0.0 ACP/external-agent path for Zed.
+
 Zed is used as the editor shell through ACP / external-agent integration before any fork is considered.
 
-## Scope (Current Milestone)
+## Scope
 
 - `apps/zed-adapter` is now a typed bridge to `apps/agent-server`.
 - The adapter supports:
@@ -14,7 +16,7 @@ Zed is used as the editor shell through ACP / external-agent integration before 
   - session resume
   - Zed-friendly response mapping
 
-## ACP Runtime Flow (Current Milestone)
+## ACP Runtime Flow
 
 The adapter now includes a real ACP runtime transport layer:
 
@@ -37,7 +39,7 @@ Mapped result payload now includes:
 - `unifiedVerification`
 - plus raw terminal/browser verification details for inspectability
 
-## Concrete ACP I/O Boundary (Current Milestone)
+## Concrete ACP I/O Boundary
 
 The adapter now exposes a real process boundary for local ACP-style integration:
 
@@ -117,6 +119,7 @@ Required:
 
 - repo dependencies installed with `pnpm install`
 - `agent-server` running
+- LM Studio running if you want real planning/patch generation rather than stubbed validation
 
 Optional:
 
@@ -229,7 +232,7 @@ Optional near-real task flow (requires agent-server + model config):
 VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @synthex/zed-adapter validate:stdio
 ```
 
-## Current Boundaries
+## v1 Boundaries
 
 - No Zed fork.
 - No custom plugin ecosystem.
@@ -237,7 +240,7 @@ VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @synthex/
 - Agent server remains the source of truth for sessions, approvals, traces, and recovery data.
 - Real Zed host framing beyond current ACP-like assumptions still requires final in-editor validation.
 
-## Durable Session State + Recovery (Current Milestone)
+## Durable Session State + Recovery
 
 `apps/agent-server` now persists session state to local disk and reloads it on startup.
 
@@ -273,7 +276,7 @@ Cleanup/reset workflow (local development):
 2. Remove the state file (`~/.synthex/agent-server/sessions.v1.json`) or custom path file.
 3. Restart `agent-server`.
 
-## Unified Verification + Workflow Profiles (Current Milestone)
+## Unified Verification + Workflow Profiles
 
 `agent-server` now applies a bounded workflow/policy layer before and after apply:
 

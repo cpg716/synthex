@@ -8,7 +8,7 @@ export interface ZedAgentManifest {
 export function createAgentManifest(): ZedAgentManifest {
   return {
     name: "synthex-zed-adapter",
-    version: "0.0.1",
+    version: "1.0.0",
     description: "Bridge between Zed ACP/editor context and synthex agent-server session/task APIs.",
     capabilities: [
       "task_session_start_or_continue",
