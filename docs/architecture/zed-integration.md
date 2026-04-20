@@ -125,6 +125,7 @@ Optional:
 
 - `AGENT_SERVER_URL` only if the server is not on `http://localhost:8787`
 - Zed itself only when validating the editor-facing flow
+- `web-debugger` if you want the browser inspection surface alongside Zed
 
 1. Start the agent server:
 
@@ -158,6 +159,7 @@ If the adapter cannot connect:
 - confirm `agent-server` is reachable first
 - set `AGENT_SERVER_URL` explicitly
 - rerun `validate:stdio`
+- check `http://127.0.0.1:8787/ready` for runtime readiness details
 
 ## Installable Packaging Strategy
 
@@ -239,6 +241,7 @@ VALIDATE_TASK="Refactor function naming in current repo" pnpm --filter @synthex/
 - Adapter runtime cache remains in-memory, but it now falls back to persisted agent-server session state for latest-result recovery.
 - Agent server remains the source of truth for sessions, approvals, traces, and recovery data.
 - Real Zed host framing beyond current ACP-like assumptions still requires final in-editor validation.
+- The ACP/external-agent path is the supported v1 integration surface.
 
 ## Durable Session State + Recovery
 

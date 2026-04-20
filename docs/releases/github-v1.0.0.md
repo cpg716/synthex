@@ -2,6 +2,8 @@
 
 Synthex v1.0.0 is the first bounded local-first release of the product.
 
+Synthex is built for repository-aware coding work where approvals, verification, recovery, and debugging stay visible instead of disappearing behind an opaque autonomous loop.
+
 ## Highlights
 
 - Bounded planning and patch preview
@@ -12,6 +14,24 @@ Synthex v1.0.0 is the first bounded local-first release of the product.
 - Conflict-safe multi-file apply, remediation, focused re-preview, and file-scoped follow-up
 - Web debugger with summaries, filtering, drill-down, and jump targets
 - Zed ACP adapter/runtime integration with compact editor-facing summaries
+
+## What Makes Synthex Different
+
+Synthex is intentionally:
+
+- local-first
+- bounded
+- governed
+- inspectable
+
+That means v1 focuses on explicit approvals, conflict-safe apply behavior, verification, durable history, and recovery rather than unrestricted autonomy.
+
+## Quick Start / Where To Begin
+
+- quick start and runtime commands: [README.md](/Users/cpg/local-cursor/README.md)
+- release notes: [docs/releases/v1.0.0.md](/Users/cpg/local-cursor/docs/releases/v1.0.0.md)
+- contributor/runtime guide: [DEVELOPMENT.md](/Users/cpg/local-cursor/DEVELOPMENT.md)
+- Zed integration path: [docs/architecture/zed-integration.md](/Users/cpg/local-cursor/docs/architecture/zed-integration.md)
 
 ## What v1 Intentionally Does Not Do
 
@@ -34,7 +54,7 @@ Synthex v1.0.0 is built for users who want:
 - governed apply behavior
 - inspectable verification, history, and recovery state
 
-## Post-v1 Areas
+## Known Limitations / Post-v1 Areas
 
 - deeper trace-to-trace and sub-step navigation
 - richer Zed-native interaction surfaces

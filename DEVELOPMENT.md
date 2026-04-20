@@ -33,6 +33,11 @@ Required for most real flows:
 - LM Studio running with an OpenAI-compatible endpoint
 - `LM_STUDIO_BASE_URL` set if you are not using `http://127.0.0.1:1234/v1`
 
+Optional but useful:
+
+- `LM_STUDIO_MODEL` if you want a stable explicit local model selection
+- `AGENT_SESSION_STORE_PATH` for isolated runs or smoke tests
+
 Useful local overrides:
 
 ```bash
@@ -58,6 +63,12 @@ Required vs optional:
   - `web-debugger` for inspection and manual workflows
   - `zed-adapter` for ACP/editor integration
   - browser verification dependencies when exercising browser flows
+
+Startup expectations:
+
+- `agent-server` should expose `/health` and `/ready`
+- `web-debugger` should load against `VITE_AGENT_SERVER_URL` or the default local server
+- `zed-adapter` should answer an `initialize` request over stdio
 
 ## Rules
 
@@ -134,6 +145,7 @@ Docs/runtime alignment:
 - README is the operator-facing quick start
 - this guide is the contributor-facing runbook
 - `docs/architecture/zed-integration.md` is the editor/adapter-specific setup reference
+- `docs/releases/v1.0.0.md` is the release-facing summary
 
 ## Integration Order
 

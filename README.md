@@ -2,39 +2,33 @@
 
 Synthex is a local-first, bounded, governed coding agent for repository-aware software work.
 
-It combines:
-
-- Zed-facing ACP adapter support
-- a local `agent-server` orchestration layer
-- LM Studio / OpenAI-compatible local inference
-- repo intelligence and lightweight language intelligence
-- governed apply, approvals, verification, history, and remediation flows
+It is built for users who want explicit approvals, inspectable execution, durable recovery, and editor-facing integration without handing control over to an open-ended autonomous loop.
 
 ## What Synthex Is
 
-- A local-first coding system designed for inspectable agent execution
-- A bounded workflow for planning, previewing, approving, applying, verifying, and recovering
-- A governed product surface where decisions, traces, approvals, and retries stay visible
-- A practical v1 for users who want strong local control instead of opaque cloud automation
+- A local-first coding system designed around inspectability and recovery
+- A bounded workflow for planning, previewing, approving, applying, verifying, and resuming work
+- A governed product surface where traces, approvals, verification, and remediation stay visible
+- A practical v1 for local software work with strong operational boundaries
 
 ## What Synthex Is Not
 
-- Not an unrestricted autonomous agent
+- Not an unrestricted autonomous coding agent
 - Not a cloud-first coding SaaS
-- Not a giant prompt-context toy
 - Not a replacement for human review on risky changes
+- Not a custom fork of Zed
 
 ## v1 Highlights
 
 - Workflow-aware planning, patch preview, and bounded execution
 - Approval-gated apply with multi-file conflict-safe patching
-- Terminal and browser verification with unified verification status
+- Terminal and browser verification with unified status
 - Durable session persistence, recovery, timeline, attempt history, and remediation state
 - Control-model orchestration for bounded decisions, refinement, and verification selection
-- Web debugger with summaries, filtering, drill-down, and event-to-trace jump targets
-- Zed adapter with ACP-style stdio runtime, approval flow, resume flow, and stable mapped summaries
+- Web debugger with summaries, filters, drill-down, and event-to-trace jump targets
+- Zed adapter with ACP-style stdio runtime, approval flow, resume flow, and stable summaries
 
-## Positioning
+## Local-First, Bounded, Governed
 
 Synthex is intentionally:
 
@@ -43,14 +37,14 @@ Synthex is intentionally:
 - governed
 - inspectable
 
-That means the v1 experience prioritizes trust, recovery, and explicit workflow boundaries over open-ended autonomy.
+That means v1 prioritizes trust, explicit workflow boundaries, and recoverable state over open-ended autonomy.
 
 ## Quick Start
 
 Required:
 
 - `pnpm install`
-- LM Studio running with an OpenAI-compatible endpoint
+- LM Studio or another OpenAI-compatible local endpoint
 
 Recommended environment:
 
@@ -67,57 +61,39 @@ export AGENT_SERVER_URL=http://127.0.0.1:8787
 export VITE_AGENT_SERVER_URL=http://127.0.0.1:8787
 ```
 
-Optional tooling:
-
-- browser verification support if you want browser checks
-- Zed only if you want the editor-facing ACP flow
-
-## Run Synthex
-
-Start the agent-server:
+Run the main surfaces:
 
 ```bash
 pnpm --filter @synthex/agent-server dev
-```
-
-Expected endpoints:
-
-- health: `http://127.0.0.1:8787/health`
-- ready: `http://127.0.0.1:8787/ready`
-- session recovery status: `http://127.0.0.1:8787/sessions/recovery/status`
-
-Start the web debugger:
-
-```bash
 pnpm --filter @synthex/web-debugger dev
-```
-
-The debugger defaults to `http://localhost:8787` and can be pointed elsewhere with `VITE_AGENT_SERVER_URL`.
-
-Start the Zed adapter:
-
-```bash
 pnpm --filter @synthex/zed-adapter start
 ```
 
-The adapter defaults to `http://localhost:8787` and can be pointed elsewhere with `AGENT_SERVER_URL`.
+Health/readiness checks:
 
-## Zed Adapter
+- `http://127.0.0.1:8787/health`
+- `http://127.0.0.1:8787/ready`
+- `http://127.0.0.1:8787/sessions/recovery/status`
 
-The editor bridge lives in `apps/zed-adapter` and connects ACP-facing flows to `apps/agent-server`.
+Optional pieces:
 
-Useful validation commands:
+- browser verification dependencies if you want browser checks
+- Zed itself if you want the editor-facing ACP flow
+
+## Run Surfaces
+
+`agent-server` is the runtime source of truth for sessions, approvals, apply, verification, and recovery.
+
+`web-debugger` is the inspection surface for summaries, history, drill-down, remediation, and verification review.
+
+`zed-adapter` is the ACP-style stdio bridge for editor-facing workflows.
+
+Useful Zed adapter validation commands:
 
 ```bash
 pnpm --filter @synthex/zed-adapter validate:stdio
 pnpm --filter @synthex/zed-adapter validate:host-flow
 ```
-
-Installable packaging assets:
-
-- `apps/zed-adapter/packaging/zed-external-agent.json`
-- `apps/zed-adapter/packaging/zed-extension/extension.toml`
-- `apps/zed-adapter/packaging/zed-settings-agent-servers.jsonc`
 
 ## v1 Limitations
 
@@ -147,7 +123,7 @@ If the Zed adapter cannot reach the server:
 
 - confirm `agent-server` is running
 - set `AGENT_SERVER_URL` explicitly
-- use `pnpm --filter @synthex/zed-adapter validate:stdio`
+- run `pnpm --filter @synthex/zed-adapter validate:stdio`
 
 If session recovery behaves unexpectedly:
 
@@ -159,18 +135,7 @@ If session recovery behaves unexpectedly:
 ## Release Docs
 
 - [v1.0.0 release notes](/Users/cpg/local-cursor/docs/releases/v1.0.0.md)
+- [GitHub release body](/Users/cpg/local-cursor/docs/releases/github-v1.0.0.md)
 - [release index](/Users/cpg/local-cursor/docs/releases/README.md)
 - [Zed integration notes](/Users/cpg/local-cursor/docs/architecture/zed-integration.md)
 - [development guide](/Users/cpg/local-cursor/DEVELOPMENT.md)
-
-## Product Framing
-
-Synthex replaces “just prompt the model” with structured local execution:
-
-- plan
-- preview
-- approve
-- apply
-- verify
-- recover
-- inspect
